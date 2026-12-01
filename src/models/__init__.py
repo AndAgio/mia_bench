@@ -4,6 +4,14 @@ from .mobilenetv3 import MobileNetV3Small, MobileNetV3Large
 from .wideresnet import WRN168, WRN282, WRN2810, WRN502, WRN1012
 from .inceptionv3 import InceptionV3
 from .vit import ViT
+from .densenet import DenseNet121
+from .resnext import ResNeXt50
+from .shufflenetv2 import ShuffleNetV2
+from .preact_resnet import PreActResNet18
+from .efficientnet import EfficientNetB0
+from .regnet import RegNetY400MF
+from .convnext import ConvNeXtTiny
+from .mobilenetv2 import MobileNetV2
 from .tabular_mlp import TabularMLP
 from typing import Tuple
 
@@ -46,6 +54,22 @@ def get_model(model_name: str, im_channels: int = 3, num_classes: int = 10, im_s
         model = MobileNetV3Large(channel=im_channels, num_classes=num_classes, im_size=im_size)
     elif model_name == 'inception_v3':
         model = InceptionV3(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'densenet121':
+        model = DenseNet121(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'resnext50':
+        model = ResNeXt50(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'shufflenet_v2':
+        model = ShuffleNetV2(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'preact_resnet18':
+        model = PreActResNet18(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'efficientnet_b0':
+        model = EfficientNetB0(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'regnety_400mf':
+        model = RegNetY400MF(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'convnext_tiny':
+        model = ConvNeXtTiny(channel=im_channels, num_classes=num_classes, im_size=im_size)
+    elif model_name == 'mobilenet_v2':
+        model = MobileNetV2(channel=im_channels, num_classes=num_classes, im_size=im_size)
     elif model_name == 'vit':
         model = ViT(pretrained=True, in_channels=im_channels, num_classes=num_classes, image_size=im_size)
     elif model_name == 'tabular_mlp':
@@ -60,6 +84,8 @@ ARCHITECTURES = ['resnet18', 'resnet34', 'resnet50', 'resnet101', 'resnet152',
                     'vgg11', 'vgg13', 'vgg16', 'vgg19',
                     'mobile_small', 'mobile_large',
                     'inception_v3',
+                    'densenet121', 'resnext50', 'shufflenet_v2', 'preact_resnet18',
+                    'efficientnet_b0', 'regnety_400mf', 'convnext_tiny', 'mobilenet_v2',
                     'vit']
 
 TABULAR_ARCHITECTURES = ['tabular_mlp']

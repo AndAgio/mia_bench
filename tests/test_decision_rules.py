@@ -114,7 +114,7 @@ class EvaluationTest(unittest.TestCase):
         attack = _fake_attack(['attack', 'calibrated', 'oracle'])
         with patch.object(_FakeAttack, 'score', wraps=attack.score) as score:
             results = attack.measure_effectiveness()
-        # The auditing samples, then the calibration samples: the rules share the attack's scores.
+        # The calibration samples, then the auditing samples: the rules share the attack's scores.
         self.assertEqual(score.call_count, 2)
         self.assertEqual([result['decision_source'] for result in results], ['attack', 'calibrated', 'oracle'])
         self.assertEqual(len({result['auc'] for result in results}), 1)

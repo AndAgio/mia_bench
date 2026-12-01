@@ -1,3 +1,6 @@
+import dataclasses
+from typing import List
+
 import torch
 from src.trainer.train_manager import TrainManager
 from src.mia.helpers.shadow_data_manager import ShadowDatasetsManager
@@ -7,6 +10,29 @@ from src.mia.helpers.auditing_data_manager import AuditingDatasetManager
 from src.mia.helpers.calibration_data_manager import CalibrationDatasetManager
 from src.utils.configs import ShadowDataConfigs, TrainConfigs, ModelConfigs
 from src.utils.log import Loggable, MyLogger, get_logger
+
+
+def release_accelerator_memory():
+    """Return the memory the accelerator caches from a finished training to the system.
+
+    The caching allocators keep freed blocks for reuse, and a model of another architecture or size reuses few of
+    them: on MPS, training several large shadow models in a row otherwise fills the memory and swaps.
+    """
+    if torch.backends.mps.is_available():
+        torch.mps.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def seeded_train_configs(train_config: TrainConfigs, index: int) -> TrainConfigs:
+    """Return the training options of shadow model `index`: the given ones, with the seed plus the index.
+
+    Shadow models that train on the same data then see different batches and augmentation, not only different initial
+    weights. Without a seed, the options are returned unchanged.
+    """
+    if train_config.seed is None:
+        return train_config
+    return dataclasses.replace(train_config, seed=train_config.seed + index)
 
 
 class ShadowManager(Loggable):
@@ -27,12 +53,13 @@ class ShadowManager(Loggable):
                                                 calibration_dataset=calibration_dataset,
                                                 logger=self.logger)
 
-    def build_shadow_models(self, n_models: int, model_configs: ModelConfigs, same_model_arch: bool=True):
+    def build_shadow_models(self, n_models: int, model_configs: ModelConfigs, architectures: List[str] = None):
+        """Build one shadow model per shadow dataset: of the given architectures, or all of the attacker's."""
         if self.shadow_data is not None:
             assert n_models == self.shadow_data.get_num_dataset(), f"Number of shadow models you're trying to build does not match the number of shadow datasets already sampled!"
         self.shadow_models = ShadowModelsManager(n_models=n_models,
                                                 model_configs=model_configs,
-                                                same_model_arch=same_model_arch,
+                                                architectures=architectures,
                                                 logger=self.logger)
 
     def train_single_model(self, id: int, train_configs: TrainConfigs, labels_mode: str = 'original'):
@@ -55,6 +82,8 @@ class ShadowManager(Loggable):
                                     return_stats=False)
         self.shadow_models.update(index=id,
                                 model=model)
+        del train_manager
+        release_accelerator_memory()
         self.logger.print_it(f"Finished training shadow model with ID {id} on the corresponding dataset!")
 
     def train_all(self, train_configs: TrainConfigs, labels_mode: str = 'original'):
@@ -136,6 +165,8 @@ class ShadowManager(Loggable):
                                     return_stats=False)
         self.shadow_models.update(index=id,
                                 model=model)
+        del train_manager
+        release_accelerator_memory()
         self.logger.print_it(f"Finished training shadow model with ID {id} on the corresponding dataset!")
 
     def add_dataset_replicas(self, index: int, n_replicas: int):

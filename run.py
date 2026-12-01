@@ -172,11 +172,12 @@ def main():
     # not part of the attack's target-model query budget.
     attacker.prepare_audit_analysis(device=experiment_configs.attacker.train.device)
     attack_evaluation_start = time.perf_counter()
-    with TargetQueryCounter(defender_model) as query_counter:
-        attacker.score_auditing(device=experiment_configs.attacker.train.device)
-    # Scored only when a decision rule calibrates a threshold; its queries are counted apart.
+    # Scored only when a decision rule calibrates a threshold, and first: OSLO calibrates its attack, not only a
+    # threshold, before it queries the auditing samples. Its queries are counted apart.
     with TargetQueryCounter(defender_model) as calibration_query_counter:
         attacker.score_calibration(device=experiment_configs.attacker.train.device)
+    with TargetQueryCounter(defender_model) as query_counter:
+        attacker.score_auditing(device=experiment_configs.attacker.train.device)
     # The last stage: the decision rules turn the scores into decisions, without querying the target.
     attacker.evaluate()
     attack_evaluation_seconds = time.perf_counter() - attack_evaluation_start

@@ -35,7 +35,7 @@ def get_attacker_class(attacker_mode: str):
         return NoiseRobustnessMIA
     elif attacker_mode in ['transfer_loss', 'transfer_confidence', 'transfer_entropy']:
         return TransferMIA
-    elif attacker_mode in ['oslo', 'oslo_difgsm', 'oslo_mifgsm', 'oslo_tifgsm', 'oslo_tmifgsm']:
+    elif attacker_mode in ['oslo', 'oslo_ifgsm', 'oslo_difgsm', 'oslo_mifgsm', 'oslo_tifgsm', 'oslo_tdmifgsm']:
         return OsloMIA
     elif attacker_mode in ['dh', 'dh_white', 'dh_black', 'dh_random', 'dh-attack', 'dh-attack_white', 'dh-attack_black', 'dh-attack_random',]:
         return DHAttack

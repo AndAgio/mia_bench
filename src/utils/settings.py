@@ -7,6 +7,9 @@ from src.utils.training_defaults import apply_training_defaults
 from .variables import QUANTILE_DEFAULT_VAL_SPLIT, QUANTILE_TAIL_HIGH, QUANTILE_TAIL_LEVELS, QUANTILE_TAIL_LOW
 from .variables import BOUNDARY_N_QUERIES, QEBA_REDUCTION_FACTOR
 from .variables import YOQO_PAPER_MAX_ITERATIONS, YOQO_PAPER_N_PAIRS, YOQO_PAPER_STOP_LOSS
+from .variables import (OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITECTURES, OSLO_PAPER_VALIDATION_COPIES,
+                        OSLO_PAPER_REPLACEMENT, OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD,
+                        OSLO_GA_STEPS)
 from .variables import DECISION_RULES, DEFAULT_DATASETS_FOLDER, DEFAULT_LOG_FOLDER, DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOLDER, DEFAULT_METRICS_FOLDER, DEFAULT_OUT_FOLDER, DEFAULT_PLOTS_FOLDER
 
 
@@ -83,7 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--defender_model", default="resnet18",
                                 choices=["resnet18", "resnet34", "resnet50", "resnet101", "resnet152",
                                         'wideresnet_16_8', 'wideresnet_28_2', 'wideresnet_28_10', 'wideresnet_50_2', 'wideresnet_101_2',
-                                        "inception_v3", 
+                                        "inception_v3",
+                                        "densenet121", "resnext50", "shufflenet_v2", "preact_resnet18",
+                                        "efficientnet_b0", "regnety_400mf", "convnext_tiny", "mobilenet_v2",
                                         "vgg11", "vgg13", "vgg16", "vgg19", 
                                         "mobile_small", "mobile_large", 
                                         "vit",
@@ -326,7 +331,8 @@ def build_parser() -> argparse.ArgumentParser:
                                         'uba', 'uba_hopskipjump', 'uba_hsj', 'uba_hopskip', 'uba_hop', 'uba_qeba', 'uba_qeba-spatial', 'uba_qeba-dct', 'uba_qeba-custom',
                                         'noise_robust', 'noise_robustness', 'noise_rob', 'nr',
                                         'transfer_loss', 'transfer_confidence', 'transfer_entropy',
-                                        'oslo', 'oslo_difgsm', 'oslo_mifgsm', 'oslo_tifgsm', 'oslo_tmifgsm',
+                                        'oslo', 'oslo_ifgsm', 'oslo_difgsm', 'oslo_mifgsm', 'oslo_tifgsm',
+                                        'oslo_tdmifgsm',
                                         'dh', 'dh_white', 'dh_black', 'dh_random', 'dh-attack', 'dh-attack_white', 'dh-attack_black', 'dh-attack_random',
                                         'online_yoqo', 'offline_yoqo', 'on_yoqo', 'off_yoqo', 'yoqo',
                                         ])
@@ -410,20 +416,31 @@ def build_parser() -> argparse.ArgumentParser:
                                      'deviations of Gaussian noise, in pixels for images, or flip probabilities on '
                                      'purchase and texas. Unset: chosen by the type of data')
         # OSLO MIA parameters
-        parser.add_argument('--attacker_oslo_n_models', type=int, default=10,
-                                help='Number of shadow models to be trained for the OSLO MIA attack')
-        parser.add_argument('--attacker_oslo_same_arch', action='store_true', default=False,
-                                help='Whether to use the same architecture for all shadow models or not')
-        parser.add_argument('--attacker_oslo_source_models_ratio', type=float, default=0.75,
-                                help='Ratio of shadow models to use as source models for the attack (the rest will be used as validation models)')
-        parser.add_argument('--attacker_oslo_K', type=int, default=10,
-                                help='Number of attack sub-procedures for the OSLO MIA attack')
-        parser.add_argument('--attacker_oslo_N', type=int, default=1000,
-                                help='Number of attack iterations per sub-procedure for the OSLO MIA attack')
-        parser.add_argument('--attacker_oslo_max_epsilon', type=float, default=4/255,
-                                help='Maximum perturbation for the OSLO MIA attack')
-        parser.add_argument('--attacker_oslo_threshold', type=float, default=0.01,
-                                help='Validation-surrogate true-class confidence threshold for stopping OSLO perturbation generation')
+        parser.add_argument('--attacker_oslo_source_models', type=str, nargs='+', default=None,
+                                help="Architectures of OSLO's source models, whose gradients craft each query, one "
+                                     "entry per model; 'random' draws one among the architectures that fit the data, "
+                                     "other than the target's. Unset, the paper's: "
+                                     + ', '.join(OSLO_PAPER_SOURCE_MODELS) + ' (tabular MLPs on tabular data)')
+        parser.add_argument('--attacker_oslo_validation_models', type=str, nargs='+', default=None,
+                                help="Architectures of OSLO's validation models, whose confidence stops the search for "
+                                     "each query, one entry per model; 'random' as for the source models. Unset, the "
+                                     "paper's: " + ', '.join(OSLO_PAPER_VALIDATION_ARCHITECTURES) + ', '
+                                     + str(OSLO_PAPER_VALIDATION_COPIES['cifar10']) + ' of each on CIFAR-10, '
+                                     + str(OSLO_PAPER_VALIDATION_COPIES['cifar100']) + ' on CIFAR-100, '
+                                     + str(OSLO_PAPER_VALIDATION_COPIES['svhn']) + ' on SVHN, as on CIFAR-10 '
+                                     'elsewhere, with ' + OSLO_PAPER_REPLACEMENT + " in place of the target's "
+                                     'architecture (tabular MLPs on tabular data)')
+        parser.add_argument('--attacker_oslo_K', type=int, default=OSLO_PAPER_STAGES,
+                                help="Stages of OSLO's perturbation budget, each allowing a larger perturbation (K)")
+        parser.add_argument('--attacker_oslo_N', type=int, default=OSLO_GA_STEPS,
+                                help='Steps of each stage (N). The paper does not give them: the default is '
+                                     'GA-Attack\'s, the framework OSLO adapts')
+        parser.add_argument('--attacker_oslo_max_epsilon', type=float, default=OSLO_PAPER_MAX_EPSILON,
+                                help='Largest perturbation of each pixel, reached at the last stage, as a share of '
+                                     'the pixel range (the paper\'s 80/255); of each feature on tabular data')
+        parser.add_argument('--attacker_oslo_threshold', type=float, default=OSLO_PAPER_THRESHOLD,
+                                help="Confidence of the validation models in the sample's label below which the "
+                                     'search for its query stops (tau)')
         # DHAttack MIA parameters
         parser.add_argument('--attacker_dh_n_queries', type=int, default=30,
                                 help='Number of steps K from each sample toward the fixed input in DHAttack: the '
@@ -456,7 +473,9 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--attacker_model", default="resnet18",
                                 choices=["resnet18", "resnet34", "resnet50", "resnet101", "resnet152",
                                         'wideresnet_16_8', 'wideresnet_28_2', 'wideresnet_28_10', 'wideresnet_50_2', 'wideresnet_101_2',
-                                        "inception_v3", 
+                                        "inception_v3",
+                                        "densenet121", "resnext50", "shufflenet_v2", "preact_resnet18",
+                                        "efficientnet_b0", "regnety_400mf", "convnext_tiny", "mobilenet_v2",
                                         "vgg11", "vgg13", "vgg16", "vgg19", 
                                         "mobile_small", "mobile_large", 
                                         "vit",

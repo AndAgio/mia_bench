@@ -14,7 +14,10 @@ from src.utils.variables import (DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOL
                                  DATA_AUGMENTATION_FEATURE_MASK_PROB, DP_PAPER_DELTA, BOUNDARY_N_QUERIES, QEBA_REDUCTION_FACTOR,
                                  BINARY_FEATURE_DATASETS, NOISE_ROBUSTNESS_IMAGE_SIGMAS,
                                  NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES, NOISE_ROBUSTNESS_TABULAR_SIGMAS,
-                                 YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS, YOQO_PAPER_MAX_ITERATIONS)
+                                 YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS, YOQO_PAPER_MAX_ITERATIONS,
+                                 OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITECTURES,
+                                 OSLO_PAPER_VALIDATION_COPIES, OSLO_FALLBACK_DATASET, OSLO_PAPER_REPLACEMENT,
+                                 OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS)
 from dataclasses import field
 from pydantic.dataclasses import dataclass
 from pydantic import ConfigDict, Field, ValidationError, TypeAdapter
@@ -394,16 +397,25 @@ class TransferAttackConfig:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class OsloAttackConfig:
+    """OSLO's surrogates and its search for each sample's query (docs/attacks/oslo.md); the defaults are the paper's."""
     strategy: Literal["oslo"] = "oslo"
     mode: str = 'offline'
-    n_models: int = 10 # number of shadow models to train for the attack
-    same_arch: bool = True # whether to use the same architecture for all shadow models or not
-    source_models_ratio: float = 0.75 # ratio of shadow models to use as source models for the attack (the rest will be used as validation models to define the attack decision boundary)
-    K: int = 10 # number of attack sub-procedures
-    N: int = 1000 # number of attack iterations per sub-procedure
-    max_epsilon: float = 4/255 # maximum perturbation for the attack
-    ga_mode: str = 'difgsm' # algorithm for gradient ascent step: options are 'difgsm', 'mifgsm', 'tifgsm', 'tmifgsm'
-    threshold: float = 0.01 # validation-surrogate confidence threshold for stopping perturbation generation
+    # Architectures of the source models, whose gradients craft the query, and of the validation models, whose
+    # confidence stops the search; an entry 'random' draws an architecture.
+    source_models: List[str] = field(default_factory=lambda: list(OSLO_PAPER_SOURCE_MODELS))
+    validation_models: List[str] = field(default_factory=lambda: [
+        architecture for architecture in OSLO_PAPER_VALIDATION_ARCHITECTURES
+        for _ in range(OSLO_PAPER_VALIDATION_COPIES[OSLO_FALLBACK_DATASET])])
+    # Stages of the budget (K), steps per stage (N), and the largest perturbation, as a share of the pixel range.
+    K: int = Field(default=OSLO_PAPER_STAGES, ge=1)
+    N: int = Field(default=OSLO_GA_STEPS, ge=1)
+    max_epsilon: float = Field(default=OSLO_PAPER_MAX_EPSILON, ge=0)
+    # The transfer method of each step: 'ifgsm', 'difgsm', 'mifgsm', 'tifgsm' or 'tdmifgsm'.
+    ga_mode: str = 'difgsm'
+    # The validation models' confidence in the true label below which the search stops (tau).
+    threshold: float = Field(default=OSLO_PAPER_THRESHOLD, ge=0, le=1)
+    # The target's architecture, which random surrogate architectures leave out, as the paper's surrogates do.
+    target_architecture: Optional[str] = None
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class DHAttackConfig:
@@ -637,13 +649,41 @@ UBA_MODES = ['uba', 'uba_hopskipjump', 'uba_hsj', 'uba_hopskip', 'uba_hop',
 PMIA_MODES = ['pmia_loss', 'pmia_confidence', 'pmia_entropy']
 NOISE_ROBUSTNESS_MODES = ['noise_robust', 'noise_robustness', 'noise_rob', 'nr']
 TRANSFER_MODES = ['transfer_loss', 'transfer_confidence', 'transfer_entropy']
-OSLO_MODES = ['oslo', 'oslo_difgsm', 'oslo_mifgsm', 'oslo_tifgsm', 'oslo_tmifgsm']
+OSLO_MODES = ['oslo', 'oslo_ifgsm', 'oslo_difgsm', 'oslo_mifgsm', 'oslo_tifgsm', 'oslo_tdmifgsm']
+# OSLO's transfer methods that transform images, which tabular data does not allow.
+OSLO_IMAGE_ONLY_METHODS = ['difgsm', 'tifgsm', 'tdmifgsm']
 DH_MODES = ['dh', 'dh_white', 'dh_black', 'dh_random', 'dh-attack', 'dh-attack_white', 'dh-attack_black',
             'dh-attack_random']
 # These attacks always train one shadow model, whatever --n_shadows; UBA trains none.
 ONE_SHADOW_MODEL_MODES = ['quantile'] + PMIA_MODES + SBA_MODES + NOISE_ROBUSTNESS_MODES + TRANSFER_MODES + OSLO_MODES
 # --n_shadows is left out of these attacks' hashes, so that it cannot tell apart two runs of the same attack.
 N_SHADOWS_UNUSED_MODES = ONE_SHADOW_MODEL_MODES + UBA_MODES
+
+
+def oslo_architectures(settings: Any, tabular: bool) -> Tuple[List[str], List[str]]:
+    """Return OSLO's source and validation architectures: the given lists, or unset, the paper's for the dataset.
+
+    The paper's lists leave out the target's architecture: like the paper, which validates on ResNet18 in place of
+    DenseNet121 against a DenseNet121 target, the library puts OSLO_PAPER_REPLACEMENT in its place. On tabular data,
+    every surrogate is a tabular MLP, as many as the paper's CIFAR-10 lists hold. Entries 'random' are drawn by the
+    attack.
+    """
+    copies = OSLO_PAPER_VALIDATION_COPIES.get(settings.dataset, OSLO_PAPER_VALIDATION_COPIES[OSLO_FALLBACK_DATASET])
+    paper_source = list(OSLO_PAPER_SOURCE_MODELS)
+    paper_validation = [architecture for architecture in OSLO_PAPER_VALIDATION_ARCHITECTURES for _ in range(copies)]
+    if tabular:
+        paper_source = ['tabular_mlp'] * len(paper_source)
+        paper_validation = ['tabular_mlp'] * len(paper_validation)
+    else:
+        replace = lambda names: [OSLO_PAPER_REPLACEMENT if name == settings.defender_model else name for name in names]
+        paper_source, paper_validation = replace(paper_source), replace(paper_validation)
+    source = settings.attacker_oslo_source_models or paper_source
+    validation = settings.attacker_oslo_validation_models or paper_validation
+    if tabular:
+        given = [name for name in source + validation if name not in ('tabular_mlp', 'random')]
+        if given:
+            raise ValueError(f'OSLO\'s surrogates on {settings.dataset} must be tabular models, got {given}.')
+    return list(source), list(validation)
 
 
 def get_relevant_settings(settings: Any, mode: str = 'attacker') -> Dict[str, Any]:
@@ -665,6 +705,9 @@ def get_relevant_settings(settings: Any, mode: str = 'attacker') -> Dict[str, An
         relevant_settings = {k: str(v) if isinstance(v, pathlib.PosixPath) else v for k, v in vars(settings).items() if k not in exclude_keys}
     if getattr(settings, 'attacker_mode', None) in N_SHADOWS_UNUSED_MODES:
         relevant_settings.pop('n_shadows', None)
+    if mode == 'attacker' and getattr(settings, 'attacker_mode', None) in OSLO_MODES:
+        # OSLO's surrogates leave out the target's architecture, so it sets which surrogates the attacker trains.
+        relevant_settings['defender_model'] = settings.defender_model
     # Unset optional settings are left out, so that adding a new option does not change the hashes of existing runs.
     return {k: v for k, v in relevant_settings.items() if v is not None}
 
@@ -1046,15 +1089,22 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
         attack_configs = TransferAttackConfig(feature_mode=feature_mode)
         attacker_shadow_configs.mode = 'offline'
     elif settings.attacker_mode in OSLO_MODES:
-        ga_mode = settings.attacker_mode.split('_')[-1] if '_' in settings.attacker_mode else 'difgsm'
-        attack_configs = OsloAttackConfig(n_models=settings.attacker_oslo_n_models,
-                                        same_arch=settings.attacker_oslo_same_arch,
-                                        source_models_ratio=settings.attacker_oslo_source_models_ratio,
+        tabular = get_im_size_from_name(settings.dataset) is None
+        # Plain `oslo` takes input diversity on images, and plain iterative FGSM on tabular data.
+        ga_mode = settings.attacker_mode.split('_')[-1] if '_' in settings.attacker_mode else (
+            'ifgsm' if tabular else 'difgsm')
+        if tabular and ga_mode in OSLO_IMAGE_ONLY_METHODS:
+            raise ValueError(f"OSLO's {ga_mode} transforms images, so it cannot run on {settings.dataset}: choose "
+                             f"oslo_ifgsm or oslo_mifgsm.")
+        source_models, validation_models = oslo_architectures(settings, tabular)
+        attack_configs = OsloAttackConfig(source_models=source_models,
+                                        validation_models=validation_models,
                                         K=settings.attacker_oslo_K,
                                         N=settings.attacker_oslo_N,
                                         max_epsilon=settings.attacker_oslo_max_epsilon,
                                         ga_mode=ga_mode,
-                                        threshold=settings.attacker_oslo_threshold)
+                                        threshold=settings.attacker_oslo_threshold,
+                                        target_architecture=settings.defender_model)
         attacker_shadow_configs.mode = 'offline'
     elif settings.attacker_mode in DH_MODES:
         fixed_input_mode = settings.attacker_mode.split('_')[-1] if '_' in settings.attacker_mode else 'white'

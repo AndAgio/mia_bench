@@ -115,9 +115,12 @@ class BaseMIA(Loggable):
                 or ('attack' in rules and not self.has_own_decisions))
 
     def measure_effectiveness(self, device: Union[torch.device, str] = 'cpu'):
-        """Score the auditing samples, then the calibration samples if a decision rule needs them, and evaluate."""
-        self.score_auditing(device=device)
+        """Score the calibration samples if a decision rule needs them, then the auditing samples, and evaluate.
+
+        The calibration samples come first, as in run.py: OSLO sets its attack on them before the auditing samples.
+        """
         self.score_calibration(device=device)
+        self.score_auditing(device=device)
         return self.evaluate()
 
     def score_auditing(self, device: Union[torch.device, str] = 'cpu'):

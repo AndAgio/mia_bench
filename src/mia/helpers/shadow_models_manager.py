@@ -1,19 +1,22 @@
 import torch
-import numpy as np
-from typing import Union
-from src.models import get_model, ARCHITECTURES, TABULAR_ARCHITECTURES
+from typing import List, Optional, Union
+from src.models import get_model
 from src.utils.log import Loggable, MyLogger
 from src.utils.configs import ModelConfigs
-from typing import Union
+
 
 class ShadowModelsManager(Loggable):
-    def __init__(self, n_models: int, model_configs: ModelConfigs, same_model_arch: bool=True, logger: MyLogger = None):
+    """Holds the shadow models, by id, each built for the dataset's inputs and classes."""
+    def __init__(self, n_models: int, model_configs: ModelConfigs, architectures: Optional[List[str]] = None,
+                 logger: MyLogger = None):
+        """Build n_models models: of the given architectures, one each, or all of the attacker's architecture."""
         super().__init__(logger=logger)
         assert 0 < n_models < 101, f"Invalid number of models should be between 1 and 100: {n_models}"
+        if architectures is not None:
+            assert len(architectures) == n_models, f'{len(architectures)} architectures for {n_models} models.'
         self.n_models = n_models
-        if not same_model_arch:
-            architectures = self.sample_model_architectures(model_name=model_configs.model_name)
-        self.models = {i: get_model(model_name=model_configs.model_name if same_model_arch else architectures[i],
+        names = architectures or [model_configs.model_name] * n_models
+        self.models = {i: get_model(model_name=names[i],
                                     im_channels=model_configs.im_channels,
                                     num_classes=model_configs.num_classes,
                                     im_size=model_configs.im_size,
@@ -57,10 +60,3 @@ class ShadowModelsManager(Loggable):
     
     def check_id(self, index: int):
         return index in list(self.models.keys())
-
-    def sample_model_architectures(self, model_name: str):
-        # Sample model architectures for the shadow models. For now, we just sample randomly from a list of possible architectures, but more complex sampling strategies could be implemented.
-        # Image architectures cannot take tabular inputs, so a tabular model only samples among tabular architectures.
-        candidates = TABULAR_ARCHITECTURES if model_name in TABULAR_ARCHITECTURES else ARCHITECTURES
-        sampled_architectures = np.random.choice(candidates, size=(self.n_models,), replace=True).tolist()
-        return sampled_architectures

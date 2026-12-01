@@ -1,6 +1,5 @@
 """DHAttack: a label-only attack comparing a sample's distance to a fixed input on the target and on shadow models."""
 from typing import Iterable, Optional, Tuple, Union
-import dataclasses
 import time
 import torch
 from torch.utils.data import DataLoader
@@ -9,7 +8,7 @@ from PIL import Image
 from scipy.stats import norm
 from src.data.helpers import MultiDatasets, TargetOverrideDataset, get_dataset_transform
 from src.mia.attacks.base_mia import BaseMIA, MembershipScores
-from src.mia.helpers.shadow_manager import ShadowManager
+from src.mia.helpers.shadow_manager import ShadowManager, seeded_train_configs
 from src.utils.configs import AttackerConfigs, TrainConfigs
 from src.utils import convert_to_hms
 from src.utils.variables import BINARY_FEATURE_DATASETS
@@ -81,9 +80,7 @@ class DHAttack(BaseMIA):
         The shadow models share their dataset, so their seeds are what makes their batches, augmentation and other
         training randomness differ, as between the paper's independently trained shadow models.
         """
-        if train_config.seed is None:
-            return train_config
-        return dataclasses.replace(train_config, seed=train_config.seed + index)
+        return seeded_train_configs(train_config, index)
 
     def optimize(self, train_config: TrainConfigs):
         """Relabel the shadow dataset with the target, train the shadow models on it, and set the threshold."""

@@ -114,10 +114,10 @@ def attack_specs(component):
     if component.startswith("oslo_"):
         return (baseline,
                 spec("Zero perturbation budget", attacker_oslo_max_epsilon=0.),
-                spec("Two source models and one validation model", attacker_oslo_n_models=3,
-                     attacker_oslo_source_models_ratio=2 / 3, attacker_oslo_threshold=0.),
+                spec("Two source models and one validation model", attacker_oslo_source_models=("random", "random"),
+                     attacker_oslo_validation_models=("random",), attacker_oslo_threshold=0.),
                 spec("One source and two validation models with multiple attack steps",
-                     attacker_oslo_n_models=3, attacker_oslo_source_models_ratio=1 / 3,
+                     attacker_oslo_source_models=("random",), attacker_oslo_validation_models=("random", "random"),
                      attacker_oslo_K=2, attacker_oslo_N=2, attacker_oslo_max_epsilon=.05),
                 spec("Early-stopping endpoint threshold", attacker_oslo_threshold=1.,
                      attacker_oslo_K=2, attacker_oslo_N=2))

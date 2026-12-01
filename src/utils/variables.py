@@ -183,3 +183,21 @@ NOISE_ROBUSTNESS_TABULAR_SIGMAS = [0.002, 0.005, 0.01, 0.02]
 YOQO_PAPER_STOP_LOSS = {'online': 4.0, 'offline': 8.0}
 YOQO_PAPER_N_PAIRS = 16
 YOQO_PAPER_MAX_ITERATIONS = {'online': 30, 'offline': 35}
+
+# OSLO (src/mia/attacks/label_only/oslo.py, docs/attacks/oslo.md), arXiv 2405.16978. The paper's surrogates (App.
+# A.1.3, Table 5): one source model of each of three architectures, and validation models of three others, three of
+# each on CIFAR-10, five on CIFAR-100 and one on SVHN; other datasets take CIFAR-10's. No surrogate has the target's
+# architecture: with a DenseNet121 target, the paper validates on ResNet18 in place of DenseNet121.
+OSLO_PAPER_SOURCE_MODELS = ['inception_v3', 'resnext50', 'preact_resnet18']
+OSLO_PAPER_VALIDATION_ARCHITECTURES = ['densenet121', 'vgg13', 'shufflenet_v2']
+OSLO_PAPER_VALIDATION_COPIES = {'cifar10': 3, 'cifar100': 5, 'svhn': 1}
+OSLO_FALLBACK_DATASET = 'cifar10'
+OSLO_PAPER_REPLACEMENT = 'resnet18'
+# The paper's budget (App. A.1.3): perturbations up to 80/255 of the pixel range, grown by 1/255 over 80 stages, and
+# the validation models' confidence threshold tau of its main results (Table 7, App. A.2).
+OSLO_PAPER_MAX_EPSILON = 80 / 255
+OSLO_PAPER_STAGES = 80
+OSLO_PAPER_THRESHOLD = 0.01
+# Steps per stage: the paper does not give them, and its code is not public. 10 is the default of GA-Attack (Liu et
+# al., SaTML 2023), the framework OSLO adapts, whose step size, 1.25 eps_k / steps, the attack also uses.
+OSLO_GA_STEPS = 10

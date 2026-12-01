@@ -55,7 +55,7 @@ ATTACKS = (
     "uba_hopskipjump", "uba_qeba-spatial", "uba_qeba-dct",
     "uba_qeba-custom", "noise_robustness",
     "transfer_loss", "transfer_confidence", "transfer_entropy",
-    "oslo_difgsm", "oslo_mifgsm", "oslo_tifgsm", "oslo_tmifgsm",
+    "oslo_ifgsm", "oslo_difgsm", "oslo_mifgsm", "oslo_tifgsm", "oslo_tdmifgsm",
     "dh_white", "dh_black", "dh_random", "online_yoqo", "offline_yoqo",
 )
 
@@ -386,8 +386,9 @@ def common_run_args(profile: Profile, args: argparse.Namespace, out_dir: Path) -
         "--attacker_boundary_qeba_reduction_factor", "8" if medium else "4",
         "--attacker_noise_robust_n_queries", queries, "--attacker_noise_robust_sigmas",
         *(["0.01", "0.05", "0.10"] if medium else ["0.05"]),
-        "--attacker_oslo_n_models", "4" if medium else "2", "--attacker_oslo_same_arch",
-        "--attacker_oslo_source_models_ratio", "0.75" if medium else "0.5",
+        # Drawn surrogates: tabular MLPs on tabular data, and on images architectures other than the target's.
+        "--attacker_oslo_source_models", *(["random"] * (2 if medium else 1)),
+        "--attacker_oslo_validation_models", *(["random"] * (2 if medium else 1)),
         "--attacker_oslo_K", "3" if medium else "1",
         "--attacker_oslo_N", "10" if medium else "1",
         "--attacker_dh_n_queries", queries,
