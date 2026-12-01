@@ -1,3 +1,4 @@
+"""The shadow models of an attack and the shadow datasets they train on, paired by id."""
 import dataclasses
 from typing import List
 
@@ -36,7 +37,13 @@ def seeded_train_configs(train_config: TrainConfigs, index: int) -> TrainConfigs
 
 
 class ShadowManager(Loggable):
+    """Pairs each shadow dataset with the shadow model that trains on it, under the same id.
+
+    The attacks that train shadow models reach them and their data through it: they train the models, then
+    read a shadow dataset's samples, the samples outside it, or population samples from the attacker's data.
+    """
     def __init__(self, shadow_data: ShadowDatasetsManager = None, shadow_models: ShadowModelsManager = None, logger: MyLogger = None):
+        """Hold the shadow datasets and models, if given, which must be as many."""
         super().__init__(logger=logger)
         if shadow_data is not None and shadow_models is not None:
             assert shadow_data.get_num_dataset() == shadow_models.get_num_models(), f"The number of shadow datasets and models should be the same!"
@@ -44,6 +51,9 @@ class ShadowManager(Loggable):
         self.shadow_models = shadow_models
 
     def sample_shadow_datasets(self, attacker_data_distribution: MultiDatasets, auditing_dataset: AuditingDatasetManager, shadow_configs: ShadowDataConfigs, attacker_hash: str, calibration_dataset: CalibrationDatasetManager = None):
+        """Sample the shadow datasets from the attacker's data, or load those cached for attacker_hash (see
+        ShadowDatasetsManager).
+        """
         if self.shadow_models is not None:
             assert shadow_configs.n_shadow_datasets == self.shadow_models.get_num_models(), f"Number of shadow datasets you're trying to sample does not match the number of shadow models already built!"
         self.shadow_data = ShadowDatasetsManager(attacker_data_distribution=attacker_data_distribution,
@@ -63,9 +73,13 @@ class ShadowManager(Loggable):
                                                 logger=self.logger)
 
     def train_single_model(self, id: int, train_configs: TrainConfigs, labels_mode: str = 'original'):
+        """Train shadow model `id` on shadow dataset `id`, with its class labels (labels mode 'original'), and keep
+        its last epoch.
+        """
         assert self.shadow_models.check_id(id), f"Invalid ID for shadow model to be trained with id {id}"
         assert self.shadow_data.check_id(id), f"Invalid ID for shadow dataset to be used to train the shadow model with id {id}"
-        assert labels_mode in ['original', 'mia'], f"Invalid label mode found when trying to train shadow model with ID {id} and mode {labels_mode}!"
+        assert labels_mode == 'original', (f"Invalid labels mode {labels_mode} for shadow model {id}: shadow models "
+                                           f"train on the class labels, labels mode 'original'!")
         logger = get_logger(name='{} shadow {}'.format(self.logger.name, id),
                             log_folder=self.logger.get_folder(),
                             mode=self.logger.get_mode())
@@ -87,6 +101,7 @@ class ShadowManager(Loggable):
         self.logger.print_it(f"Finished training shadow model with ID {id} on the corresponding dataset!")
 
     def train_all(self, train_configs: TrainConfigs, labels_mode: str = 'original'):
+        """Train every shadow model on its shadow dataset, one after the other."""
         assert self.shadow_data.get_all_ids() == self.shadow_models.get_all_ids(), f"Shadow models and dataset indices do not correspond one to one!"
         for id in self.shadow_data.get_all_ids():
             self.train_single_model(id=id,
@@ -95,39 +110,52 @@ class ShadowManager(Loggable):
         self.logger.print_it('Finished training all shadow models on all shadow datasets!')
 
     def get_all_models(self):
+        """Return the shadow models, as a dict by id."""
         return self.shadow_models.get_all()
     
     def get_all_datasets(self, labels: str = 'original'):
+        """Return every shadow dataset, in a MultiDatasets by id."""
         return self.shadow_data.get_all(labels=labels)
     
     def get_model(self, index: int):
+        """Return shadow model `index`."""
         return self.shadow_models.get(index=index)
     
     def update_model(self, index: int, model: torch.nn.Module):
+        """Replace shadow model `index`."""
         self.shadow_models.update(index=index, model=model)
     
     def get_dataset(self, index: int, labels: str = 'original'):
+        """Return shadow dataset `index`."""
         return self.shadow_data.get(index=index,
                                     labels=labels)
     
     def get_all_model_indeces(self):
+        """Return the shadow models' ids."""
         return self.shadow_models.get_all_ids()
     
     def get_all_dataset_indices(self):
+        """Return the shadow datasets' ids."""
         return self.shadow_data.get_all_ids()
     
     def get_n_models(self):
+        """Return the number of shadow models."""
         return self.shadow_models.get_num_models()
     
     def get_n_datasets(self):
+        """Return the number of shadow datasets."""
         return self.shadow_data.get_num_dataset()
     
 
     def get_all_in_dataset_for_sample_id(self, id: int, labels: str = 'original'):
+        """Return the shadow datasets that contain the sample with this original index."""
         return self.shadow_data.get_shadow_datasets_containing_sample_id(id=id,
                                                                         labels=labels)
     
     def find_all_in_dataset_indices_for_sample_id(self, id: int):
+        """Return the ids of the shadow datasets that contain the sample with this original index: the shadow
+        models that trained on it.
+        """
         return self.shadow_data.find_shadow_datasets_containing_sample_id(id=id)
     
     def sample_random_population_indices(self, num_data: int = None, exclude: set = None):
@@ -135,20 +163,29 @@ class ShadowManager(Loggable):
         return self.shadow_data.sample_random_indices(num_data=num_data, exclude=exclude)
     
     def get_random_population(self, indices: dict = None, num_data: int = None, labels: str = 'original'):
+        """Return population samples of the attacker's data with their class labels: those at `indices`, or
+        num_data new ones.
+        """
         return self.shadow_data.get_random_population(indices=indices,
                                                     num_data=num_data,
                                                     labels=labels)
     
     def get_all_samples_ids(self):
+        """Return the original indices of every sample in any shadow dataset."""
         return self.shadow_data.get_all_samples_ids()
     
     def get_all_samples_in_all_shadow_datasets(self, labels: str = 'original'):
+        """Return every sample in any shadow dataset, once each."""
         return self.shadow_data.get_all_samples_in_all_shadow_datasets(labels=labels)
     
     def sample_outside_shadow_dataset(self, index: int, num_data: int, labels: str = 'original'):
+        """Draw num_data of the attacker's samples outside shadow dataset `index`, none of them auditing or
+        calibration samples: non-members of shadow model `index`.
+        """
         return self.shadow_data.sample_outside_shadow_dataset(index=index, num_data=num_data, labels=labels)
     
     def train_single_model_on_given_dataset(self, id: int, train_configs: TrainConfigs, dataset: MultiDatasets):
+        """Train shadow model `id` on the given datasets rather than on its shadow dataset, and keep its last epoch."""
         assert self.shadow_models.check_id(id), f"Invalid ID for shadow model to be trained with id {id}"
         assert isinstance(dataset, MultiDatasets), f"Expected dataset to be of type MultiDatasets, got {type(dataset)} instead when trying to train shadow model with ID {id} on given dataset!"
         logger = get_logger(name='{} shadow {}'.format(self.logger.name, id),
@@ -170,4 +207,7 @@ class ShadowManager(Loggable):
         self.logger.print_it(f"Finished training shadow model with ID {id} on the corresponding dataset!")
 
     def add_dataset_replicas(self, index: int, n_replicas: int):
+        """Make shadow datasets 0 to n_replicas - 1 copies of shadow dataset `index`, for the attacks that train
+        several models on one dataset.
+        """
         self.shadow_data.replicate_dataset(index=index, n_replicas=n_replicas)

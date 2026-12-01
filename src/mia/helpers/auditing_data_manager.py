@@ -1,3 +1,4 @@
+"""The auditing set: the members and non-members of the target model whose membership is inferred."""
 import math
 import numpy as np
 from src.data.helpers import MultiDatasets, ConstantLabelDataset, SubsampledDataset, MergedDataset
@@ -6,7 +7,12 @@ from src.utils.log import Loggable, MyLogger
 
 
 class AuditingDatasetManager(Loggable):
+    """Samples the auditing set: members from the defender's training set, non-members from its test set.
+
+    The samples keep their original indices, by which the attacks and the results identify them.
+    """
     def __init__(self, defender_datasets: MultiDatasets, configs: AuditingDataConfigs, logger: MyLogger = None): 
+        """Draw configs.n_auditing_samples samples with configs.seed, a share configs.in_perc of them members."""
         super().__init__(logger=logger)
         assert defender_datasets is not None
         assert defender_datasets.n_splits() >= 2
@@ -32,10 +38,10 @@ class AuditingDatasetManager(Loggable):
         self.out_ids = None
         self.full_auditing_dataset = None
         self.all_ids = None
-        self.audit_dataset = None
         self._sample(n_samples_to_pick_from_train, n_samples_to_pick_from_test)
 
     def _sample(self, n_samples_to_pick_from_train: int, n_samples_to_pick_from_test: int):
+        """Draw the members and the non-members, each without replacement."""
         self.logger.print_it(f"Sampling auditing dataset with {n_samples_to_pick_from_train} samples picked from train and {n_samples_to_pick_from_test} samples picked from test...")
         defender_train_original_sample_indexes = self.defender_datasets.get('train').get_indices(mode='original') 
         defender_test_original_sample_indexes = self.defender_datasets.get('test').get_indices(mode='original')
@@ -58,30 +64,28 @@ class AuditingDatasetManager(Loggable):
         self.full_auditing_dataset = MergedDataset(*datas)
         assert self.full_auditing_dataset.get_indices(mode='original') == self.all_ids, f"Full auditing dataset original indices should match the combined in and out ids! Found {self.full_auditing_dataset.get_indices(mode='original')} and {self.all_ids} instead!"
     
-    def get_original_dataset(self):
-        return self.original_datasets
-
-    def get_audit(self):
-        assert self.audit_dataset is not None
-        return self.audit_dataset
-    
     def get_members_only(self):
+        """Return the members, with their class labels."""
         assert self.in_auditing_dataset is not None
         return self.in_auditing_dataset
     
     def get_non_members_only(self):
+        """Return the non-members, with their class labels."""
         assert self.out_auditing_dataset is not None
         return self.out_auditing_dataset
     
     def get_members_ids(self):
+        """Return the members' original indices."""
         assert self.in_ids is not None
         return self.in_ids
     
     def get_non_members_ids(self):
+        """Return the non-members' original indices."""
         assert self.out_ids is not None
         return self.out_ids
     
     def get_all_ids(self):
+        """Return the original indices of the members, then of the non-members, the order get() yields them in."""
         assert self.all_ids is not None
         return self.all_ids
 
@@ -90,6 +94,9 @@ class AuditingDatasetManager(Loggable):
         return np.asarray([1] * len(self.in_ids) + [0] * len(self.out_ids), dtype=np.int64)
     
     def get(self, labels: str = 'mia'):
+        """Return the auditing set, members first: labelled 1 for members and 0 for non-members ('mia'), or with
+        their class labels ('original'), as the attacks score it.
+        """
         self.logger.print_it(f"Getting auditing dataset with {labels} labels...")
         if labels == 'mia':
             datasets_to_merge = [ConstantLabelDataset(self.in_auditing_dataset,

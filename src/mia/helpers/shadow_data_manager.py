@@ -1,3 +1,6 @@
+"""The shadow datasets: which of the attacker's samples, and of the auditing and calibration samples, each
+shadow model trains on.
+"""
 import math
 import os
 import time
@@ -18,6 +21,13 @@ POPULATION_STREAM = 1
 OUTSIDE_STREAM = 2
 
 class ShadowDatasetsManager(Loggable):
+    """Samples the shadow datasets from the attacker's data, and keeps each as a list of original indices.
+
+    Each holds a share PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS of the attacker's samples, calibration
+    samples excluded, drawn with the seed. Offline, no auditing or calibration sample is in any of them;
+    online, each is in exactly half of them, rounded down, in place of one of the attacker's samples. The
+    lists are cached in DEFAULT_SHADOW_DATASETS_FOLDER under the attacker hash.
+    """
     def __init__(self,
                 attacker_data_distribution: MultiDatasets, 
                 auditing_dataset: AuditingDatasetManager,
@@ -25,6 +35,9 @@ class ShadowDatasetsManager(Loggable):
                 attacker_hash: str,
                 calibration_dataset: CalibrationDatasetManager = None,
                 logger: MyLogger = None):
+        """Sample the shadow datasets, or load them from the cache, and check where the auditing and calibration
+        samples are.
+        """
         super().__init__(logger=logger)
         assert 'all' in attacker_data_distribution.get_ids(), f"Attacker data distribution should contain a split with id 'all' containing all the data available for the attacker to build shadow datasets from! Found splits with ids {attacker_data_distribution.get_ids()} instead!"
         self.attacker_data_distribution = attacker_data_distribution
@@ -75,6 +88,7 @@ class ShadowDatasetsManager(Loggable):
         self.logger.print_it('Sampling of {} shadow datasets completed in {:.3f} seconds'.format(self.n_shadow_datasets, stop-start))
 
     def sample(self):
+        """Load the shadow datasets cached under the attacker hash, or sample and cache them."""
         # use self.attacker_hash to store/retrieve shadow datasets maps.
         shadow_data_dir = os.path.join(DEFAULT_SHADOW_DATASETS_FOLDER, self.attacker_hash)
         shadow_datasets_path = os.path.join(shadow_data_dir, f"shadow_datasets_map.pt")
@@ -93,6 +107,9 @@ class ShadowDatasetsManager(Loggable):
             self.logger.print_it(f"Shadow datasets map sampled and stored successfully to {shadow_datasets_path}!")
 
     def _sample(self):
+        """Sample the shadow datasets; online, put each auditing and calibration sample into half of them, each
+        time in place of a random one of the attacker's samples.
+        """
         shadow_datasets_indices = self.sample_indices_for_offline_shadow_datasets()
         if self.mode == 'online':
             # Use a set for fast membership checks and avoid rebuilding 'ids' on every small change.
@@ -127,6 +144,9 @@ class ShadowDatasetsManager(Loggable):
         self.logger.print_it(f"Shadow datasets are OK for {self.mode} mode!")
 
     def sample_indices_for_offline_shadow_datasets(self):
+        """Draw each shadow dataset from the attacker's samples, auditing and calibration ones excluded, without
+        replacement within a dataset.
+        """
         available_indices = self.attacker_data_distribution.get('all').get_indices(mode='original')
         available_indices = [i for i in available_indices if i not in self.inserted_set]
         shadow_datasets_indices = {i: {} for i in range(self.n_shadow_datasets)}
@@ -143,6 +163,9 @@ class ShadowDatasetsManager(Loggable):
         return shadow_datasets_indices
 
     def check_in_out_correctness(self):
+        """Return whether each auditing and calibration sample is in as many shadow datasets as the mode says:
+        half of them, rounded down, online, and none offline.
+        """
         if self.mode == 'online':
             expected_num_ins = math.floor(self.n_shadow_datasets / 2)
             expected_num_outs = self.n_shadow_datasets - expected_num_ins
@@ -188,80 +211,63 @@ class ShadowDatasetsManager(Loggable):
         return sampled_indices
 
     def get_random_population(self, indices: dict = None, num_data: int = None, labels: str = 'original'):
-        assert labels in ['mia', 'original', 'shadow'], f"Labels mode should be either mia, original or shadow! Found {labels} instead!"
+        """Return population samples of the attacker's data with their class labels: those at `indices`, or
+        num_data new ones, at most 1,000.
+        """
+        if labels != 'original':
+            raise ValueError(f"Population samples come with their class labels, labels mode 'original', not {labels}.")
         if indices is None:
             assert 0 < num_data <= 1000, f"Number of data to sample random population should be between 1 and 1000, received {num_data} instead!"
             indices = self.sample_random_indices(num_data=num_data)
-        if labels == 'original':
-            # If using original as labeling mode, we return the original labels but only for the samples in the shadow dataset.
-            # This labeling mode is meant to be used when training shadow models over the shadow datasets, therefore we want to train them with the original labels of the samples they contain.
-            return SubsampledDataset(self.attacker_data_distribution.get('all'),
-                                    original_indices=indices,
-                                    strict=True)
-        elif labels == 'shadow':
-            raise ValueError('Labels mode shadow is not supported for random population sampling! This labeling mode is meant to be used when working over trained shadow models that have seen the shadow dataset during training. Therefore, we want to learn to classify all their training data as members. This does not make sense when sampling random populations that are not associated to any shadow dataset!')
-        else:
-            raise ValueError('Labels mode should be either mia, original or shadow!')
+        return SubsampledDataset(self.attacker_data_distribution.get('all'),
+                                original_indices=indices,
+                                strict=True)
     
     def get_map(self, index: int):
+        """Return the original indices of shadow dataset `index`."""
         assert self.check_id(index), f"Invalid ID for shadow dataset you are trying to get map with id {index}"
         return self.shadow_datasets_map[index]
     
     def set_map(self, index: int, new_map: dict, force_new_index: bool = False):
+        """Set the original indices of shadow dataset `index`, which may be a new id if force_new_index."""
         if not force_new_index:
             assert self.check_id(index), f"Invalid ID for shadow dataset you are trying to set map with id {index}"
         self.shadow_datasets_map[index] = new_map
     
     def get(self, index: int, labels: str = 'original'):
+        """Return shadow dataset `index`, with the samples' class labels (labels mode 'original')."""
         assert self.check_id(index), f"Invalid ID for shadow dataset you are trying to get with id {index}"
-        assert labels in ['original', 'shadow'], f"Invalid labels mode {labels} found when trying to get shadow dataset with id {index}!"
-        if labels == 'original':
-            # If using original as labeling mode, we return the original labels but only for the samples in the shadow dataset.
-            # This labeling mode is meant to be used when training shadow models over the shadow datasets, therefore we want to train them with the original labels of the samples they contain.
-            data_one = SubsampledDataset(self.attacker_data_distribution.get('all'),
-                                        original_indices=self.shadow_datasets_map[index],
-                                        strict=False)
-            data_two = SubsampledDataset(self.auditing_dataset.get(labels=labels),
-                                        original_indices=self.shadow_datasets_map[index],
-                                        strict=False)
-            datas = [data_one, data_two]
-            data_full = MergedDataset(*datas)
-            assert len(data_full) == len(self.shadow_datasets_map[index]), f"Length of returned shadow dataset with shadow labels should be equal to the number of samples in the shadow dataset map for index {index}! Found length {len(data_full)} and {len(self.shadow_datasets_map[index])} instead!"
-            return data_full
-        elif labels == 'shadow':
-            # If using shadow as a labeling mode, we return the shadow dataset with all samples labeled as members (1) regardless of their original membership. 
-            # This labeling mode is meant to be used when working over trained shadow models that have seen the shadow dataset during training. 
-            # Therefore, we want to learn to classify all their training data as members.
-            shadow_dist_indices = self.attacker_data_distribution.get('all').get_indices(mode='original')
-            auditing_samples_indices = self.auditing_dataset.get_all_ids()
-            shadow_ids = [i for i in self.shadow_datasets_map[index] if i in shadow_dist_indices]
-            auditing_ids = [i for i in self.shadow_datasets_map[index] if i in auditing_samples_indices]
-            data_one = SubsampledDataset(self.attacker_data_distribution.get('all'),
-                                        original_indices=shadow_ids,
-                                        strict=False)
-            data_two = SubsampledDataset(self.auditing_dataset.get(labels=labels),
-                                        original_indices=auditing_ids,
-                                        strict=False)
-            datas = [ConstantLabelDataset(data_one, constant_label=1), ConstantLabelDataset(data_two, constant_label=1)]
-            data_full = MergedDataset(*datas)
-            assert len(data_full) == len(self.shadow_datasets_map[index]), f"Length of returned shadow dataset with shadow labels should be equal to the number of samples in the shadow dataset map for index {index}! Found length {len(data_full)} and {len(self.shadow_datasets_map[index])} instead!"
-            return data_full
-        else:
-            raise ValueError('Labels mode should be either original or shadow!')        
+        assert labels == 'original', (f"Invalid labels mode {labels} for shadow dataset {index}: shadow datasets "
+                                      f"come with their class labels, labels mode 'original'!")
+        # The attacker's samples of the shadow dataset, then its auditing samples (online), with their class labels,
+        # which the shadow models train on.
+        data_one = SubsampledDataset(self.attacker_data_distribution.get('all'),
+                                    original_indices=self.shadow_datasets_map[index],
+                                    strict=False)
+        data_two = SubsampledDataset(self.auditing_dataset.get(labels=labels),
+                                    original_indices=self.shadow_datasets_map[index],
+                                    strict=False)
+        datas = [data_one, data_two]
+        data_full = MergedDataset(*datas)
+        assert len(data_full) == len(self.shadow_datasets_map[index]), f"Length of returned shadow dataset with shadow labels should be equal to the number of samples in the shadow dataset map for index {index}! Found length {len(data_full)} and {len(self.shadow_datasets_map[index])} instead!"
+        return data_full
 
     def get_by_indices(self, indices: list[int], labels: str = 'original'):
+        """Return the shadow datasets with these ids, in a MultiDatasets."""
         datasets = MultiDatasets()
         for index in indices:
             datasets.add(self.get(index, labels=labels), index)
         return datasets
 
     def get_all(self, labels: str = 'original'):
+        """Return every shadow dataset, in a MultiDatasets by id."""
         datasets = MultiDatasets()
         for index in range(self.n_shadow_datasets):
             datasets.add(self.get(index, labels=labels), index)
         return datasets
     
     def find_shadow_datasets_containing_sample_id(self, id: int):
+        """Return the ids of the shadow datasets that contain the sample with this original index."""
         indices_found = []
         for index in range(self.n_shadow_datasets):
             if id in self.shadow_datasets_map[index]:
@@ -269,63 +275,49 @@ class ShadowDatasetsManager(Loggable):
         return indices_found
     
     def get_shadow_datasets_containing_sample_id(self, id: int, labels: str = 'original'):
+        """Return the shadow datasets that contain the sample with this original index."""
         return self.get_by_indices(self.find_shadow_datasets_containing_sample_id(id=id),
                                     labels=labels)
 
     def get_num_dataset(self):
+        """Return the number of shadow datasets."""
         return len(self.shadow_datasets_map.keys())
     
     def check_id(self, index: int):
+        """Return whether a shadow dataset has this id."""
         return index in self.shadow_datasets_map.keys()
     
     def get_all_ids(self):
+        """Return the shadow datasets' ids."""
         return list(self.shadow_datasets_map.keys())
     
     def get_all_samples_ids(self):
+        """Return the original indices of every sample in any shadow dataset."""
         all_ids = []
         for index in range(self.n_shadow_datasets):
             all_ids += self.shadow_datasets_map[index]
         return list(set(all_ids))
 
     def get_all_samples_in_all_shadow_datasets(self, labels: str = 'original'):
-        assert labels in ['original', 'shadow'], f"Invalid labels mode {labels} found when trying to get all samples in all shadow datasets!"
+        """Return every sample in any shadow dataset, once each, with its class label (labels mode 'original')."""
+        assert labels == 'original', (f"Invalid labels mode {labels} for the samples of the shadow datasets: they "
+                                      f"come with their class labels, labels mode 'original'!")
         all_indices = list(set().union(*[self.shadow_datasets_map[index] for index in range(self.n_shadow_datasets)]))
-        if labels == 'original':
-            # If using original as labeling mode, we return the original labels but only for the samples in the shadow dataset.
-            # This labeling mode is meant to be used when training shadow models over the shadow datasets, therefore we want to train them with the original labels of the samples they contain.
-            shadow_dist_indices = set(self.attacker_data_distribution.get('all').get_indices(mode='original'))
-            auditing_samples_indices = set(self.auditing_dataset.get_all_ids())
-            shadow_ids = [i for i in all_indices if i in shadow_dist_indices]
-            auditing_ids = [i for i in all_indices if i in auditing_samples_indices]
-            data_one = SubsampledDataset(self.attacker_data_distribution.get('all'),
-                                        original_indices=shadow_ids,
-                                        strict=True)
-            data_two = SubsampledDataset(self.auditing_dataset.get(labels=labels),
-                                        original_indices=auditing_ids,
-                                        strict=True)
-            datas = [data_one, data_two]
-            data_full = MergedDataset(*datas)
-            return data_full
-        elif labels == 'shadow':
-            # If using shadow as a labeling mode, we return the shadow dataset with all samples labeled as members (1) regardless of their original membership. 
-            # This labeling mode is meant to be used when working over trained shadow models that have seen the shadow dataset during training. 
-            # Therefore, we want to learn to classify all their training data as members.
-            shadow_dist_indices = set(self.attacker_data_distribution.get('all').get_indices(mode='original'))
-            auditing_samples_indices = set(self.auditing_dataset.get_all_ids())
-            shadow_ids = [i for i in all_indices if i in shadow_dist_indices]
-            auditing_ids = [i for i in all_indices if i in auditing_samples_indices]
-            data_one = SubsampledDataset(self.attacker_data_distribution.get('all'),
-                                        original_indices=shadow_ids,
-                                        strict=True)
-            data_two = SubsampledDataset(self.auditing_dataset.get(labels=labels),
-                                        original_indices=auditing_ids,
-                                        strict=True)
-            datas = [ConstantLabelDataset(data_one, constant_label=1), ConstantLabelDataset(data_two, constant_label=1)]
-            data_full = MergedDataset(*datas)
-            return data_full
-        else:
-            raise ValueError('Labels mode should be either mia, original or shadow!')
-        
+        # The attacker's samples, then the auditing samples (online), with their class labels.
+        shadow_dist_indices = set(self.attacker_data_distribution.get('all').get_indices(mode='original'))
+        auditing_samples_indices = set(self.auditing_dataset.get_all_ids())
+        shadow_ids = [i for i in all_indices if i in shadow_dist_indices]
+        auditing_ids = [i for i in all_indices if i in auditing_samples_indices]
+        data_one = SubsampledDataset(self.attacker_data_distribution.get('all'),
+                                    original_indices=shadow_ids,
+                                    strict=True)
+        data_two = SubsampledDataset(self.auditing_dataset.get(labels=labels),
+                                    original_indices=auditing_ids,
+                                    strict=True)
+        datas = [data_one, data_two]
+        data_full = MergedDataset(*datas)
+        return data_full
+
     def indices_outside_shadow_dataset(self, index: int) -> list[int]:
         """Original indices of the attacker's samples outside shadow dataset `index`, auditing and calibration ones
         excluded: non-members of that shadow model."""
@@ -335,6 +327,9 @@ class ShadowDatasetsManager(Loggable):
         return [i for i in all_available_data if i not in self.inserted_set and i not in inside_set]
 
     def sample_outside_shadow_dataset(self, index: int, num_data: int, labels: str = 'original'):
+        """Draw num_data of the samples outside shadow dataset `index` (see indices_outside_shadow_dataset), with
+        their class labels ('original'), or labelled 0 ('shadow').
+        """
         assert labels in ['original', 'shadow'], \
             f"Invalid labels mode {labels} found when trying to sample outside shadow dataset with id {index}!"
         available_indices = self.indices_outside_shadow_dataset(index)
@@ -358,8 +353,13 @@ class ShadowDatasetsManager(Loggable):
             raise ValueError('Labels mode should be either mia, original or shadow!')
 
     def replicate_dataset(self, index: int, n_replicas: int):
-        # Replicate the chosen shadow dataset n_replicas times and assign it to new indices.
+        """Make shadow datasets 0 to n_replicas - 1 copies of shadow dataset `index`, for the attacks that train
+        several models on one dataset; they call it on a single shadow dataset, index 0.
+        """
+        # Copy the chosen shadow dataset to ids 0 to n_replicas - 1.
         for i in range(n_replicas):
             self.set_map(index=i,
                         new_map=copy.deepcopy(self.shadow_datasets_map[index]),
                         force_new_index=True)
+        # The methods that go through every shadow dataset count them from n_shadow_datasets.
+        self.n_shadow_datasets = len(self.shadow_datasets_map)

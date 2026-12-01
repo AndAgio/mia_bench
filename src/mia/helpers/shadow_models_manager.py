@@ -1,5 +1,6 @@
+"""The shadow models of an attack, by id."""
 import torch
-from typing import List, Optional, Union
+from typing import List, Optional
 from src.models import get_model
 from src.utils.log import Loggable, MyLogger
 from src.utils.configs import ModelConfigs
@@ -22,41 +23,33 @@ class ShadowModelsManager(Loggable):
                                     im_size=model_configs.im_size,
                                     logger=self.logger) for i in range(self.n_models)}
 
-    def add(self, index: int, model: Union[torch.nn.Module, ModelConfigs]):
-        assert not self.check_id(index), f"ID for shadow model to be added is already in use!"
-        if isinstance(model, torch.nn.Module):
-            self.models[index] = model
-            self.n_models += 1
-        elif isinstance(model, str):
-            self.models[index] = get_model(model_name=model.model_name,
-                                        im_channels=model.im_channels,
-                                        num_classes=model.num_classes,
-                                        im_size=model.im_size,
-                                        logger=self.logger)
-            self.n_models += 1
-        else:
-            raise ValueError('Did not recognize correctly the type of the given model!')
-
     def update(self, index: int, model: torch.nn.Module):
+        """Replace the model under an existing id, e.g. with its trained copy."""
         assert self.check_id(index), f"Invalid ID for shadow model to be updated with id {index}"
         self.models[index] = model
 
     def remove(self, index: int):
+        """Remove the model under the id."""
         self.models.pop(index)
         self.n_models -= 1
 
     def get(self, index: int):
+        """Return the model under the id."""
         assert self.check_id(index), f"ID '{index}' not in datasets managed by {self}!"
         return self.models[index]
     
     def get_all(self):
+        """Return the models, as a dict by id."""
         return self.models
 
     def get_num_models(self):
+        """Return the number of models."""
         return self.n_models
 
     def get_all_ids(self):
+        """Return the models' ids."""
         return list(self.models.keys())
     
     def check_id(self, index: int):
+        """Return whether a model has this id."""
         return index in list(self.models.keys())
