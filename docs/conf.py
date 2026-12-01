@@ -207,7 +207,10 @@ from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTI
                                  NOISE_ROBUSTNESS_IMAGE_SIGMAS, NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES,
                                  NOISE_ROBUSTNESS_TABULAR_SIGMAS, YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS,
                                  YOQO_PAPER_MAX_ITERATIONS, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS,
-                                 OSLO_PAPER_VALIDATION_COPIES, OSLO_PAPER_REPLACEMENT)
+                                 OSLO_PAPER_VALIDATION_COPIES, OSLO_PAPER_REPLACEMENT,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT, DEFAULT_SHADOW_DATASETS_FOLDER)
 
 
 def module_constant(path, name):
@@ -286,7 +289,16 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'oslo_step_factor': f'{OSLO_STEP_FACTOR:g}',
                       'yoqo_offline_scale': f'{YOQO_CODE_OFFLINE_SCALE:g}',
                       'yoqo_alpha': f"{cli_default('attacker_yoqo_alpha'):g}",
-                      'yoqo_gamma': f"{cli_default('attacker_yoqo_gamma'):g}"}
+                      'yoqo_gamma': f"{cli_default('attacker_yoqo_gamma'):g}",
+                      'defender_data_share': f"{cli_default('defender_data_split_perc'):.0%}",
+                      'attacker_data_share': f"{cli_default('attacker_data_split_perc'):.0%}",
+                      'defender_train_share': f'{PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT:.0%}',
+                      'defender_val_share': f'{PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT:.0%}',
+                      'defender_test_share': f'{PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT:.0%}',
+                      'n_auditing_samples': f"{cli_default('n_auditing_samples'):,}",
+                      'audit_in_share': f"{cli_default('audit_in_perc'):.0%}",
+                      # Inline code, which a substitution cannot enter.
+                      'shadow_datasets_folder': f'`{DEFAULT_SHADOW_DATASETS_FOLDER.name}/`'}
 
 
 def adv_reg_parameters():
@@ -425,7 +437,9 @@ METHOD_OPTIONS = {'hamp': ['defender_hamp_'], 'ldl': ['defender_ldl_'], 'purifie
                   'dh': ['n_shadows', 'attacker_dh_'],
                   'decision_rules': ['decision_rule', 'calibration_fpr', 'n_calibration_samples'],
                   'yoqo': ['n_shadows', 'attacker_yoqo_'],
-                  'oslo': ['attacker_oslo_']}
+                  'oslo': ['attacker_oslo_'],
+                  'experiment': ['defender_data_split_perc', 'attacker_data_split_perc', 'n_auditing_samples',
+                                 'audit_in_perc', 'n_calibration_samples', 'n_shadows', 'seed']}
 
 for name, prefixes in METHOD_OPTIONS.items():
     write_generated(f'options_{name}.md', option_table(prefixes))
@@ -471,6 +485,14 @@ API_SECTIONS = {
         'src.mia.attacks.label_only.oslo.OsloMIA',
         'src.mia.attacks.label_only.dh_attack.DHAttack',
         'src.mia.attacks.label_only.yoqo.Yoqo',
+    ],
+    'experiment': [
+        'src.mia.helpers.auditing_data_manager.AuditingDatasetManager',
+        'src.mia.helpers.calibration_data_manager.CalibrationDatasetManager',
+        'src.mia.helpers.shadow_manager.ShadowManager',
+        'src.mia.helpers.shadow_data_manager.ShadowDatasetsManager',
+        'src.mia.helpers.shadow_models_manager.ShadowModelsManager',
+        'src.mia.helpers.results_manager.ResultManager',
     ],
 }
 

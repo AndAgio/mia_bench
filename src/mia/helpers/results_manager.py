@@ -1,3 +1,4 @@
+"""The results of an attack, by setting: metrics, notes and per-sample records."""
 
 from typing import Dict, Any, Tuple, List, Optional, Iterable, Callable, Union
 import json
@@ -122,13 +123,10 @@ class ResultManager:
         metric_name: str,
         value: Any,
     ) -> None:
-        """
-        Add a single metric result for 'params'.
-        Behavior:
-          - If the metric doesn't exist yet -> sets as scalar 'value'.
-          - If the metric exists as a scalar     -> converts to list and appends.
-          - If the metric exists as a list       -> appends to the list.
-        This way the caller never needs to know whether it's the first or a repeated result.
+        """Add one value of a metric for `params`.
+
+        The first value is stored as it is; a second one turns it into a list of both, and later ones are appended,
+        so the caller does not need to know whether a result is the first or a repeated one.
         """
         self._validate_params(params)
         key = canonicalize_params(params)
@@ -283,21 +281,11 @@ class ResultManager:
         aggregate: Union[str, Callable[[Iterable[float]], float]] = "mean",
         filter_fn: Optional[Callable[[Dict[str, Any]], bool]] = None,
     ) -> Tuple[Dict[str, Any], Any]:
-        """
-        Return (best_params_dict, best_value) for the given 'metric_name'.
+        """Return the params and the value of the setting with the highest (mode 'max') or lowest ('min') metric.
 
-        - mode: 'max' or 'min' (choose higher or lower aggregated value)
-        - aggregate:
-            * String in {'mean','median','max','min'} to aggregate lists, OR
-            * Callable(values) -> float for custom aggregation.
-          If the metric value is a scalar, aggregation is skipped.
-        - filter_fn: optional predicate(params_dict) to restrict candidates.
-
-        Behavior:
-          * If a metric value is a list, we aggregate it to a single float.
-          * Non-numeric lists will raise if the aggregator needs numeric values.
-          * Configurations missing the metric are skipped.
-          * Raises KeyError if nothing qualifies.
+        A list of values is first reduced to one by `aggregate`: 'mean', 'median', 'max', 'min', or a function of
+        the values; a single value is taken as it is. `filter_fn`, a predicate on the params, restricts the settings
+        considered. Settings without the metric are skipped, and a KeyError is raised if none is left.
         """
         if mode not in {"max", "min"}:
             raise ValueError("mode must be 'max' or 'min'")
@@ -417,15 +405,9 @@ class ResultManager:
         return pd.DataFrame(self.to_rows(aggregate_lists_as=aggregate_lists_as))
 
     def save_json(self, path: str) -> None:
-        """
-        Save results and metadata to JSON. Values must be JSON-serializable.
-        Lists remain lists; scalars remain scalars.
+        """Save the results and their metadata to a JSON file, as a list with one entry per setting.
 
-        Structure:
-            [
-              {"params": {...}, "metrics": {...}, "meta": {...}},
-              ...
-            ]
+        Each entry holds the setting's "params", "metrics" and "meta". The values must be serializable to JSON.
         """
         serializable = []
         for key, metrics in self.store.items():
@@ -560,4 +542,5 @@ class ResultManager:
             yield dict(zip(keys, combo))
 
     def __repr__(self) -> str:
+        """Return the number of settings and the metric names."""
         return f"ResultStore(configs={len(self.store)}, metrics={self.list_metrics()})"

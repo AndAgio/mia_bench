@@ -1,12 +1,14 @@
 # API reference
 
-The classes to subclass when adding a defense or an attack, and the class behind each method.
+The classes to subclass when adding a defense or an attack, the class behind each method, and the classes that hold an
+experiment's samples and results.
 
 | Section | Classes |
 |---|---|
 | [Extending](api/extending.md) | The base classes of defenses and attacks, and the training loop. |
 | [Defenses](api/defenses.md) | One class per defense. |
 | [Attacks](api/attacks.md) | One class per attack. |
+| [Experiment](api/experiment.md) | The auditing, calibration and shadow samples, the shadow models, and the results. |
 
 ```{toctree}
 :hidden:
@@ -14,4 +16,5 @@ The classes to subclass when adding a defense or an attack, and the class behind
 api/extending
 api/defenses
 api/attacks
+api/experiment
 ```

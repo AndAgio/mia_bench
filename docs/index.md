@@ -3,6 +3,8 @@
 mia_bench is a benchmark for membership inference attacks and defenses, in which any attack can be run against any
 defense. To install it and run a first experiment, see the [README](https://github.com/AndAgio/mia_bench#readme).
 
+- [How an experiment runs](guide/experiment.md): the data split, the auditing, calibration and shadow samples, and
+  the steps of a run
 - [Defenses](defenses/index.md)
 - [Attacks](attacks/index.md), and the [decision rules](attacks/decision_rules.md) that turn their scores into
   decisions, by default the same for every attack or, with `--decision_rule attack`, as in each attack's paper
@@ -10,6 +12,13 @@ defense. To install it and run a first experiment, see the [README](https://gith
 - [Training defaults](reference/training.md)
 - [API reference](reference/api.md)
 - [Documenting a method](contributing.md)
+
+```{toctree}
+:hidden:
+:caption: Guide
+
+guide/experiment
+```
 
 ```{toctree}
 :hidden:
