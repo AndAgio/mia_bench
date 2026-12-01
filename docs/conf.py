@@ -206,7 +206,8 @@ from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTI
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS, BOUNDARY_N_QUERIES,
                                  NOISE_ROBUSTNESS_IMAGE_SIGMAS, NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES,
                                  NOISE_ROBUSTNESS_TABULAR_SIGMAS, YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS,
-                                 YOQO_PAPER_MAX_ITERATIONS)
+                                 YOQO_PAPER_MAX_ITERATIONS, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS,
+                                 OSLO_PAPER_VALIDATION_COPIES, OSLO_PAPER_REPLACEMENT)
 
 
 def module_constant(path, name):
@@ -223,6 +224,11 @@ SBA_QEBA_PCA_GRADIENTS = module_constant('src/mia/attacks/label_only/supervised_
 DH_SYNTHETIC_SAMPLES = module_constant('src/mia/attacks/label_only/dh_attack.py', 'N_SYNTHETIC_SAMPLES')
 DH_SYNTHETIC_PERCENTILE = module_constant('src/mia/attacks/label_only/dh_attack.py', 'SYNTHETIC_PERCENTILE')
 YOQO_CODE_ONLINE_SCALE = module_constant('src/mia/attacks/label_only/yoqo.py', 'CODE_ONLINE_SCALE')
+OSLO_TAU_GRID = module_constant('src/mia/attacks/label_only/oslo.py', 'TAU_GRID')
+OSLO_DIVERSITY_PROB = module_constant('src/mia/attacks/label_only/oslo.py', 'DIVERSITY_PROB')
+OSLO_DIVERSITY_SCALE = module_constant('src/mia/attacks/label_only/oslo.py', 'DIVERSITY_SCALE')
+OSLO_KERNEL_SIZE = module_constant('src/mia/attacks/label_only/oslo.py', 'KERNEL_SIZE')
+OSLO_STEP_FACTOR = module_constant('src/mia/attacks/label_only/oslo.py', 'STEP_FACTOR')
 YOQO_CODE_OFFLINE_SCALE = module_constant('src/mia/attacks/label_only/yoqo.py', 'CODE_OFFLINE_SCALE')
 
 
@@ -265,6 +271,19 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'yoqo_offline_max_iter': f"{YOQO_PAPER_MAX_ITERATIONS['offline']}",
                       'yoqo_lr': f"{cli_default('attacker_yoqo_adv_opt_lr'):g}",
                       'yoqo_online_scale': f'{YOQO_CODE_ONLINE_SCALE:g}',
+                      'oslo_stages': f'{OSLO_PAPER_STAGES}',
+                      'oslo_steps': f'{OSLO_GA_STEPS}',
+                      'oslo_threshold': f'{OSLO_PAPER_THRESHOLD:g}',
+                      'oslo_copies_cifar10': f"{OSLO_PAPER_VALIDATION_COPIES['cifar10']}",
+                      'oslo_copies_cifar100': f"{OSLO_PAPER_VALIDATION_COPIES['cifar100']}",
+                      'oslo_copies_svhn': f"{OSLO_PAPER_VALIDATION_COPIES['svhn']}",
+                      'oslo_replacement': OSLO_PAPER_REPLACEMENT,
+                      'oslo_tau_grid': listed(OSLO_TAU_GRID),
+                      'oslo_tau_count': f'{len(OSLO_TAU_GRID)}',
+                      'oslo_diversity_prob': f'{OSLO_DIVERSITY_PROB:g}',
+                      'oslo_diversity_scale': f'{OSLO_DIVERSITY_SCALE:.0%}',
+                      'oslo_kernel_size': f'{OSLO_KERNEL_SIZE}',
+                      'oslo_step_factor': f'{OSLO_STEP_FACTOR:g}',
                       'yoqo_offline_scale': f'{YOQO_CODE_OFFLINE_SCALE:g}',
                       'yoqo_alpha': f"{cli_default('attacker_yoqo_alpha'):g}",
                       'yoqo_gamma': f"{cli_default('attacker_yoqo_gamma'):g}"}
@@ -405,7 +424,8 @@ METHOD_OPTIONS = {'hamp': ['defender_hamp_'], 'ldl': ['defender_ldl_'], 'purifie
                   'quantile': ['attacker_quantile_'], 'noise_robustness': ['attacker_noise_robust_'],
                   'dh': ['n_shadows', 'attacker_dh_'],
                   'decision_rules': ['decision_rule', 'calibration_fpr', 'n_calibration_samples'],
-                  'yoqo': ['n_shadows', 'attacker_yoqo_']}
+                  'yoqo': ['n_shadows', 'attacker_yoqo_'],
+                  'oslo': ['attacker_oslo_']}
 
 for name, prefixes in METHOD_OPTIONS.items():
     write_generated(f'options_{name}.md', option_table(prefixes))
