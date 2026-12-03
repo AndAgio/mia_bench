@@ -133,6 +133,13 @@ DATA_AUGMENTATION_FEATURE_MASK_PROB = 0.2
 # et al. (arXiv 1607.00133, Sec. 5). Unset --defender_dp_delta takes it.
 DP_PAPER_DELTA = 1e-5
 
+# The defaults of the SAM-like optimizers' settings left unset on the command line (SAM_SETTINGS in configs.py), by
+# setting: sam_rho for the plain variants and adaptive_sam_rho for the adaptive ones, both read by --*_sam_rho. They
+# are starting points to tune per dataset, model and defense; docs/guide/optimizers.md gives the source of each.
+SAM_VARIANT_DEFAULTS = {'sam_rho': 0.05, 'adaptive_sam_rho': 0.5, 'asam_eta': 0.01, 'esam_beta': 0.6,
+                        'esam_gamma': 0.5, 'wsam_gamma': 0.9, 'looksam_k': 5, 'looksam_alpha': 0.3,
+                        'friendlysam_sigma': 1.0, 'friendlysam_lambda': 0.9}
+
 # DP-SAT's radius of the weight perturbation, which the dp defense uses with --defender_optimizer sam: the value of
 # Park et al. without tuning, for all their models but one (arXiv 2306.05651, Appendix G.2, Table 10). Their tuned
 # values range from 0.01 to 0.1 (Table 5). Unset --defender_sam_rho takes it.

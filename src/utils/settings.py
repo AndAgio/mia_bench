@@ -10,11 +10,39 @@ from .variables import YOQO_PAPER_MAX_ITERATIONS, YOQO_PAPER_N_PAIRS, YOQO_PAPER
 from .variables import (OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITECTURES, OSLO_PAPER_VALIDATION_COPIES,
                         OSLO_PAPER_REPLACEMENT, OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD,
                         OSLO_GA_STEPS)
+from .variables import SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO
 from .variables import DECISION_RULES, DEFAULT_DATASETS_FOLDER, DEFAULT_LOG_FOLDER, DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOLDER, DEFAULT_METRICS_FOLDER, DEFAULT_OUT_FOLDER, DEFAULT_PLOTS_FOLDER
 
 
 # Ends the help of the training options whose default depends on the dataset.
 UNSET_TRAINING_DEFAULT = "; unset, the dataset's default (src/utils/training_defaults.py)"
+
+
+def sam_setting_help(name: str) -> str:
+    """Return the help of a setting of the SAM-like optimizers, the same for the defender and the attacker, with the
+    default that an unset setting takes from SAM_VARIANT_DEFAULTS."""
+    defaults = SAM_VARIANT_DEFAULTS
+    helps = {
+        'sam_rho': ('SAM, ESAM, WSAM, LookSAM, F-SAM and their adaptive versions: radius of the weight '
+                    f"perturbation. Unset: {defaults['sam_rho']:g}, or {defaults['adaptive_sam_rho']:g} for the "
+                    'adaptive versions'),
+        'asam_eta': ('Adaptive versions (ASAM): eta in the normalization abs(w) + eta of the weights, for stability. '
+                     f"Unset: {defaults['asam_eta']:g}"),
+        'esam_beta': ('ESAM: probability that each parameter tensor is perturbed, in stochastic weight '
+                      f"perturbation; 1 switches it off. Unset: {defaults['esam_beta']:g}"),
+        'esam_gamma': ('ESAM: share of the batch used for the update, the samples whose loss the perturbation '
+                       f"increases the most; 1 switches the selection off. Unset: {defaults['esam_gamma']:g}"),
+        'wsam_gamma': ('WSAM: weight of the sharpness term, added to the loss gamma / (1 - gamma) times. '
+                       f"Unset: {defaults['wsam_gamma']:g}"),
+        'looksam_k': f"LookSAM: number of steps between two SAM steps. Unset: {defaults['looksam_k']}",
+        'looksam_alpha': ('LookSAM: norm of the reused sharpness component relative to the gradient norm. '
+                          f"Unset: {defaults['looksam_alpha']:g}"),
+        'friendlysam_sigma': ('F-SAM: how much of the moving average of the gradients is removed from the '
+                              f"perturbation direction. Unset: {defaults['friendlysam_sigma']:g}"),
+        'friendlysam_lambda': ('F-SAM: decay of the moving average of the gradients. '
+                               f"Unset: {defaults['friendlysam_lambda']:g}"),
+    }
+    return helps[name]
 
 
 class SettingsParser(argparse.ArgumentParser):
@@ -120,51 +148,59 @@ def build_parser() -> argparse.ArgumentParser:
                                 choices=['const', 'step', 'multistep', 'exp', 'cosine', 'warmup_step', 'warmup_exp',
                                          'warmup_cosine'])
         parser.add_argument('--defender_lr_step_size', type=int, required=False, default=50,
-                                help='step size in epochs for the step, warmup step lr schedulers')
+                                help='Epochs between two decays of the step and warmup_step schedulers')
         parser.add_argument('--defender_lr_step_gamma', type=float, required=False, default=0.1,
-                                help='decrease multiplying factor for the step, warmup step lr schedulers')
+                                help='Factor of each decay of the step, multistep and warmup_step schedulers')
         parser.add_argument('--defender_lr_warmup_multiplier', type=float, required=False, default=1,
-                                help='multiplicative factor for the warmup phase of warmup step, warmup exp, warmup cosine lr schedulers')
+                                help=('Multiple of the learning rate that the warmup_step, warmup_exp and '
+                                     'warmup_cosine schedulers warm up to, at least 1. With 1, warmup_step and '
+                                     'warmup_exp warm up from 0'))
         parser.add_argument('--defender_lr_warmup_epochs', type=int, required=False, default=10,
-                                help='number of epochs to use as warmup in warmup step, warmup exp, warmup cosine lr schedulers')
+                                help=('Epochs of warmup of the warmup_step, warmup_exp and warmup_cosine '
+                                     'schedulers, at the start of each cycle for warmup_cosine'))
         parser.add_argument('--defender_lr_exp_gamma', type=float, required=False, default=0.98,
-                                help='decrease multiplying factor for the exp, warmup exp lr schedulers')
+                                help=('Factor by which the exp and warmup_exp schedulers multiply the learning rate '
+                                     'at each epoch'))
         parser.add_argument('--defender_lr_cycle_step', type=int, required=False, default=40,
-                                help='number of epochs in each warmup and restart cycle of the warmup cosine lr schedulers')
+                                help='Epochs of each cycle of the warmup_cosine scheduler, warmup included')
         parser.add_argument('--defender_lr_cycle_gamma', type=float, required=False, default=1,
-                                help='dacaying factor to be applied in each warmup and restart cycle of the warmup cosine lr schedulers')
+                                help=('Factor by which the warmup_cosine scheduler multiplies its peak learning '
+                                     'rate at each restart'))
         parser.add_argument('--defender_lr_cosine_min', type=float, required=False, default=0.0001,
-                                help='minmum learning rate to use in warmup cosine and cosine lr schedulers')
+                                help=('Learning rate that the cosine and warmup_cosine schedulers anneal to, and '
+                                     'that warmup_cosine warms up from'))
         parser.add_argument('--defender_lr_step_milestones', nargs="+", type=int, default=[60, 120],
-                                help='Set of milestones to be used to decay lr in multistep lr scheduler')
+                                help='Epochs at which the multistep scheduler decays the learning rate')
 
         parser.add_argument('--defender_weight_decay', type=float, required=False, default=None,
-                                help="Weight decay" + UNSET_TRAINING_DEFAULT)
+                                help="Weight decay, of every optimizer but adam" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--defender_momentum', type=float, required=False, default=None,
                                 help="Momentum of SGD-like optimizers" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--defender_nesterov', action="store_true", default=False,
-                                help='nesterov')
-        # Settings of the SAM-like optimizers: unset (None) means the default given in the help, so that setting a
-        # new option does not change the hashes of existing runs. The defaults are starting points, mostly from the
-        # papers' CIFAR experiments, to tune per dataset, model and defense: see the Optimizers section of the README.
+                                help="Nesterov momentum, for sgd and the SAM-like optimizers' base SGD")
+        # Settings of the SAM-like optimizers: unset (None) means the default in SAM_VARIANT_DEFAULTS, so that
+        # setting a new option does not change the hashes of existing runs. The defaults are starting points,
+        # mostly from the papers' CIFAR experiments, to tune per dataset, model and defense: see
+        # docs/guide/optimizers.md.
         parser.add_argument('--defender_sam_rho', type=float, default=None,
-                                help='SAM, ESAM, WSAM, LookSAM, F-SAM and their adaptive versions: radius of the weight perturbation (default: 0.05, or 0.5 for the adaptive versions, or DP_SAT_PAPER_RHO in src/utils/variables.py for SAM with the dp defense)')
+                                help=(sam_setting_help('sam_rho')
+                                     + f', or {DP_SAT_PAPER_RHO:g} for SAM with the dp defense (DP-SAT)'))
         parser.add_argument('--defender_asam_eta', type=float, default=None,
-                                help='Adaptive versions (ASAM): eta in the normalization abs(w) + eta of the weights, for stability (default: 0.01)')
+                                help=sam_setting_help('asam_eta'))
         parser.add_argument('--defender_esam_beta', type=float, default=None,
-                                help='ESAM: probability that each parameter tensor is perturbed, in stochastic weight perturbation (default: 0.6, the paper value for ResNet-18; 1.0 switches it off)')
+                                help=sam_setting_help('esam_beta'))
         parser.add_argument('--defender_esam_gamma', type=float, default=None,
-                                help='ESAM: fraction of the batch used for the update, the samples whose loss the perturbation increases the most (default: 0.5)')
+                                help=sam_setting_help('esam_gamma'))
         parser.add_argument('--defender_wsam_gamma', type=float, default=None,
-                                help='WSAM: weight of the sharpness term, added to the loss gamma / (1 - gamma) times (default: 0.9)')
+                                help=sam_setting_help('wsam_gamma'))
         parser.add_argument('--defender_looksam_k', type=int, default=None,
-                                help='LookSAM: number of steps between two SAM steps (default: 5)')
+                                help=sam_setting_help('looksam_k'))
         parser.add_argument('--defender_looksam_alpha', type=float, default=None,
-                                help='LookSAM: norm of the reused sharpness component relative to the gradient norm (default: 0.3)')
+                                help=sam_setting_help('looksam_alpha'))
         parser.add_argument('--defender_friendlysam_sigma', type=float, default=None,
-                                help='F-SAM: how much of the moving average of the gradients is removed from the perturbation direction (default: 1.0)')
+                                help=sam_setting_help('friendlysam_sigma'))
         parser.add_argument('--defender_friendlysam_lambda', type=float, default=None,
-                                help='F-SAM: decay of the moving average of the gradients (default: 0.9)')
+                                help=sam_setting_help('friendlysam_lambda'))
         
         # Shared MIA parameters
         parser.add_argument("--defender_mode", default="none",
@@ -499,50 +535,56 @@ def build_parser() -> argparse.ArgumentParser:
                                 choices=['const', 'step', 'multistep', 'exp', 'cosine', 'warmup_step', 'warmup_exp',
                                          'warmup_cosine'])
         parser.add_argument('--attacker_lr_step_size', type=int, required=False, default=50,
-                                help='step size in epochs for the step, warmup step lr schedulers')
+                                help='Epochs between two decays of the step and warmup_step schedulers')
         parser.add_argument('--attacker_lr_step_gamma', type=float, required=False, default=0.1,
-                                help='decrease multiplying factor for the step, warmup step lr schedulers')
+                                help='Factor of each decay of the step, multistep and warmup_step schedulers')
         parser.add_argument('--attacker_lr_warmup_multiplier', type=float, required=False, default=1,
-                                help='multiplicative factor for the warmup phase of warmup step, warmup exp, warmup cosine lr schedulers')
+                                help=('Multiple of the learning rate that the warmup_step, warmup_exp and '
+                                     'warmup_cosine schedulers warm up to, at least 1. With 1, warmup_step and '
+                                     'warmup_exp warm up from 0'))
         parser.add_argument('--attacker_lr_warmup_epochs', type=int, required=False, default=10,
-                                help='number of epochs to use as warmup in warmup step, warmup exp, warmup cosine lr schedulers')
+                                help=('Epochs of warmup of the warmup_step, warmup_exp and warmup_cosine '
+                                     'schedulers, at the start of each cycle for warmup_cosine'))
         parser.add_argument('--attacker_lr_exp_gamma', type=float, required=False, default=0.98,
-                                help='decrease multiplying factor for the exp, warmup exp lr schedulers')
+                                help=('Factor by which the exp and warmup_exp schedulers multiply the learning rate '
+                                     'at each epoch'))
         parser.add_argument('--attacker_lr_cycle_step', type=int, required=False, default=40,
-                                help='number of epochs in each warmup and restart cycle of the warmup cosine lr schedulers')
+                                help='Epochs of each cycle of the warmup_cosine scheduler, warmup included')
         parser.add_argument('--attacker_lr_cycle_gamma', type=float, required=False, default=1,
-                                help='dacaying factor to be applied in each warmup and restart cycle of the warmup cosine lr schedulers')
+                                help=('Factor by which the warmup_cosine scheduler multiplies its peak learning '
+                                     'rate at each restart'))
         parser.add_argument('--attacker_lr_cosine_min', type=float, required=False, default=0.0001,
-                                help='minmum learning rate to use in warmup cosine and cosine lr schedulers')
+                                help=('Learning rate that the cosine and warmup_cosine schedulers anneal to, and '
+                                     'that warmup_cosine warms up from'))
         parser.add_argument('--attacker_lr_step_milestones', nargs="+", type=int, default=[60, 120],
-                                help='Set of milestones to be used to decay lr in multistep lr scheduler')
+                                help='Epochs at which the multistep scheduler decays the learning rate')
 
         parser.add_argument('--attacker_weight_decay', type=float, required=False, default=None,
-                                help="Weight decay" + UNSET_TRAINING_DEFAULT)
+                                help="Weight decay, of every optimizer but adam" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--attacker_momentum', type=float, required=False, default=None,
                                 help="Momentum of SGD-like optimizers" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--attacker_nesterov', action="store_true", default=False,
-                                help='nesterov')
-        # Settings of the SAM-like optimizers: unset (None) means the default given in the help, so that setting a
-        # new option does not change the hashes of existing runs.
+                                help="Nesterov momentum, for sgd and the SAM-like optimizers' base SGD")
+        # Settings of the SAM-like optimizers: unset (None) means the default in SAM_VARIANT_DEFAULTS, so that
+        # setting a new option does not change the hashes of existing runs.
         parser.add_argument('--attacker_sam_rho', type=float, default=None,
-                                help='SAM, ESAM, WSAM, LookSAM, F-SAM and their adaptive versions: radius of the weight perturbation (default: 0.05, or 0.5 for the adaptive versions)')
+                                help=sam_setting_help('sam_rho'))
         parser.add_argument('--attacker_asam_eta', type=float, default=None,
-                                help='Adaptive versions (ASAM): eta in the normalization abs(w) + eta of the weights, for stability (default: 0.01)')
+                                help=sam_setting_help('asam_eta'))
         parser.add_argument('--attacker_esam_beta', type=float, default=None,
-                                help='ESAM: probability that each parameter tensor is perturbed, in stochastic weight perturbation (default: 0.6, the paper value for ResNet-18; 1.0 switches it off)')
+                                help=sam_setting_help('esam_beta'))
         parser.add_argument('--attacker_esam_gamma', type=float, default=None,
-                                help='ESAM: fraction of the batch used for the update, the samples whose loss the perturbation increases the most (default: 0.5)')
+                                help=sam_setting_help('esam_gamma'))
         parser.add_argument('--attacker_wsam_gamma', type=float, default=None,
-                                help='WSAM: weight of the sharpness term, added to the loss gamma / (1 - gamma) times (default: 0.9)')
+                                help=sam_setting_help('wsam_gamma'))
         parser.add_argument('--attacker_looksam_k', type=int, default=None,
-                                help='LookSAM: number of steps between two SAM steps (default: 5)')
+                                help=sam_setting_help('looksam_k'))
         parser.add_argument('--attacker_looksam_alpha', type=float, default=None,
-                                help='LookSAM: norm of the reused sharpness component relative to the gradient norm (default: 0.3)')
+                                help=sam_setting_help('looksam_alpha'))
         parser.add_argument('--attacker_friendlysam_sigma', type=float, default=None,
-                                help='F-SAM: how much of the moving average of the gradients is removed from the perturbation direction (default: 1.0)')
+                                help=sam_setting_help('friendlysam_sigma'))
         parser.add_argument('--attacker_friendlysam_lambda', type=float, default=None,
-                                help='F-SAM: decay of the moving average of the gradients (default: 0.9)')
+                                help=sam_setting_help('friendlysam_lambda'))
         # Differential Privacy parameters for attacker model
         # parser.add_argument("--att_use_dp", action="store_true", default=False,
         #                         help="enable Differential Privacy for attacker model training",)

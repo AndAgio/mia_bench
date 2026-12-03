@@ -1,4 +1,5 @@
-"""TrainManager's AdamW optimizer, gradient clipping and the error when no epoch gives a best model."""
+"""TrainManager's AdamW optimizer, the defaults of the SAM-like optimizers' settings, gradient clipping and the error
+when no epoch gives a best model."""
 from pathlib import Path
 import sys
 import tempfile
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data.helpers import IndexedDataset, MultiDatasets
 from src.trainer.train_manager import TrainManager
 from src.utils.configs import OptimizerConfigs, SchedulerConfigs, TrainConfigs
+from src.utils.variables import SAM_VARIANT_DEFAULTS
 
 
 class QuietLogger:
@@ -26,8 +28,9 @@ class NanLoss(torch.nn.Module):
         return outputs.sum(dim=1) * float('nan')
 
 
-def make_manager(folder, optimizer='adamw', grad_clip=None, loss='crossentropy', epochs=1):
-    configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=optimizer, lr=1e-3, weight_decay=1e-2),
+def make_manager(folder, optimizer='adamw', grad_clip=None, loss='crossentropy', epochs=1, extra=None):
+    configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=optimizer, lr=1e-3, weight_decay=1e-2,
+                                                             extra=extra or {}),
                            scheduler_config=SchedulerConfigs(name='const', epochs=epochs), batch_size=8,
                            loss=loss, metrics=(), metric_to_track=None, grad_clip=grad_clip, resume=False,
                            ckpts_folder=Path(folder) / 'ckpts', resume_ckpts_folder=Path(folder) / 'resume')
@@ -48,6 +51,25 @@ class TrainManagerOptionsTests(unittest.TestCase):
         self.assertIsInstance(optimizer, torch.optim.AdamW)
         self.assertEqual(optimizer.param_groups[0]['lr'], 1e-3)
         self.assertEqual(optimizer.param_groups[0]['weight_decay'], 1e-2)
+
+    def test_unset_sam_settings_take_their_defaults_and_given_ones_win(self):
+        defaults = SAM_VARIANT_DEFAULTS
+        with tempfile.TemporaryDirectory() as folder:
+            built = {name: make_manager(folder, optimizer=name).optimizer
+                     for name in ('sam', 'adaptive_sam', 'esam', 'wsam', 'looksam', 'friendlysam')}
+            given = make_manager(folder, optimizer='esam', extra={'esam_beta': 0.3, 'sam_rho': 0.2}).optimizer
+        self.assertEqual(built['sam'].param_groups[0]['rho'], defaults['sam_rho'])
+        self.assertEqual(built['adaptive_sam'].param_groups[0]['rho'], defaults['adaptive_sam_rho'])
+        self.assertEqual(built['adaptive_sam'].param_groups[0]['eta'], defaults['asam_eta'])
+        self.assertEqual((built['esam'].beta, built['esam'].gamma), (defaults['esam_beta'], defaults['esam_gamma']))
+        gamma = defaults['wsam_gamma']
+        self.assertAlmostEqual(built['wsam'].param_groups[0]['alpha'], gamma / (1 - gamma))
+        self.assertEqual((built['looksam'].k, built['looksam'].alpha),
+                         (defaults['looksam_k'], defaults['looksam_alpha']))
+        group = built['friendlysam'].param_groups[0]
+        self.assertEqual((group['sigma'], group['lmbda']),
+                         (defaults['friendlysam_sigma'], defaults['friendlysam_lambda']))
+        self.assertEqual((given.beta, given.gamma, given.param_groups[0]['rho']), (0.3, defaults['esam_gamma'], 0.2))
 
     def test_gradients_are_clipped_before_each_step_only_when_asked(self):
         for grad_clip in (None, .5):

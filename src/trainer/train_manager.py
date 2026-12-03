@@ -14,6 +14,7 @@ from src.optimizers import SAM, SGD, Adam, ESAM, WSAM, LookSAM, FriendlySAM
 from src.optimizers.utils import enable_running_stats, disable_running_stats, asam_param_groups
 from src.optimizers.schedulers import GradualWarmupScheduler, CosineAnnealingWarmupRestarts
 from src.utils.configs import TrainConfigs, ModelConfigs, OptimizerConfigs, SchedulerConfigs
+from src.utils.variables import SAM_VARIANT_DEFAULTS
 from src.utils import convert_to_hms
 from src.trainer.stats_tracker import TrainStats, EpochStats, StageSummary
 from src.trainer.checkpoints import CheckpointManager
@@ -24,15 +25,17 @@ from src.utils.log import Loggable, MyLogger
 
 # Default radius of the weight perturbation: the CIFAR-10 values of SAM (Foret et al., 2021) and of ASAM (Kwon et al.,
 # 2021) for the adaptive versions, whose perturbation is relative to the weights.
-SAM_RHO, ASAM_RHO = 0.05, 0.5
+SAM_RHO, ASAM_RHO = SAM_VARIANT_DEFAULTS['sam_rho'], SAM_VARIANT_DEFAULTS['adaptive_sam_rho']
 
 
-def sam_setting(opt_cfg: OptimizerConfigs, name: str, default: Any) -> Any:
-    """Setting of the SAM-like optimizers given on the command line (see SAM_SETTINGS), or the default if not given.
-    The defaults are starting points to tune per dataset, model and defense: see the Optimizers section of the README,
-    which lists where each one comes from."""
+def sam_setting(opt_cfg: OptimizerConfigs, name: str, default: Any = None) -> Any:
+    """Setting of the SAM-like optimizers given on the command line (see SAM_SETTINGS), or else the given default, or
+    else its default in SAM_VARIANT_DEFAULTS. The defaults are starting points to tune per dataset, model and defense:
+    docs/guide/optimizers.md lists where each one comes from."""
     value = opt_cfg.extra.get(name)
-    return default if value is None else value
+    if value is not None:
+        return value
+    return SAM_VARIANT_DEFAULTS[name] if default is None else default
 
 
 class TrainManager(Loggable):
@@ -197,7 +200,7 @@ class TrainManager(Loggable):
                                 lr=opt_cfg.lr,
                                 rho=sam_setting(opt_cfg, 'sam_rho', ASAM_RHO if adaptive else SAM_RHO),
                                 adaptive=adaptive,
-                                eta=sam_setting(opt_cfg, 'asam_eta', 0.01),
+                                eta=sam_setting(opt_cfg, 'asam_eta'),
                                 momentum=opt_cfg.momentum,
                                 nesterov=opt_cfg.nesterov,
                                 weight_decay=opt_cfg.weight_decay)
@@ -207,10 +210,10 @@ class TrainManager(Loggable):
                                 base_optimizer=SGD,
                                 lr=opt_cfg.lr,
                                 rho=sam_setting(opt_cfg, 'sam_rho', ASAM_RHO if adaptive else SAM_RHO),
-                                beta=sam_setting(opt_cfg, 'esam_beta', 0.6),
-                                gamma=sam_setting(opt_cfg, 'esam_gamma', 0.5),
+                                beta=sam_setting(opt_cfg, 'esam_beta'),
+                                gamma=sam_setting(opt_cfg, 'esam_gamma'),
                                 adaptive=adaptive,
-                                eta=sam_setting(opt_cfg, 'asam_eta', 0.01),
+                                eta=sam_setting(opt_cfg, 'asam_eta'),
                                 momentum=opt_cfg.momentum,
                                 nesterov=opt_cfg.nesterov,
                                 weight_decay=opt_cfg.weight_decay)
@@ -220,10 +223,10 @@ class TrainManager(Loggable):
                                 base_optimizer=SGD,
                                 lr=opt_cfg.lr,
                                 rho=sam_setting(opt_cfg, 'sam_rho', ASAM_RHO if adaptive else SAM_RHO),
-                                gamma=sam_setting(opt_cfg, 'wsam_gamma', 0.9),
+                                gamma=sam_setting(opt_cfg, 'wsam_gamma'),
                                 sam_eps=1e-12,
                                 adaptive=adaptive,
-                                eta=sam_setting(opt_cfg, 'asam_eta', 0.01),
+                                eta=sam_setting(opt_cfg, 'asam_eta'),
                                 decouple=True,
                                 max_norm=None,
                                 momentum=opt_cfg.momentum,
@@ -235,10 +238,10 @@ class TrainManager(Loggable):
                                     base_optimizer=SGD,
                                     lr=opt_cfg.lr,
                                     rho=sam_setting(opt_cfg, 'sam_rho', ASAM_RHO if adaptive else SAM_RHO),
-                                    k=sam_setting(opt_cfg, 'looksam_k', 5),
-                                    alpha=sam_setting(opt_cfg, 'looksam_alpha', 0.3),
+                                    k=sam_setting(opt_cfg, 'looksam_k'),
+                                    alpha=sam_setting(opt_cfg, 'looksam_alpha'),
                                     adaptive=adaptive,
-                                    eta=sam_setting(opt_cfg, 'asam_eta', 0.01),
+                                    eta=sam_setting(opt_cfg, 'asam_eta'),
                                     perturb_eps=1e-12,
                                     momentum=opt_cfg.momentum,
                                     nesterov=opt_cfg.nesterov,
@@ -249,10 +252,10 @@ class TrainManager(Loggable):
                                         base_optimizer=SGD,
                                         lr=opt_cfg.lr,
                                         rho=sam_setting(opt_cfg, 'sam_rho', ASAM_RHO if adaptive else SAM_RHO),
-                                        sigma=sam_setting(opt_cfg, 'friendlysam_sigma', 1.0),
-                                        lmbda=sam_setting(opt_cfg, 'friendlysam_lambda', 0.9),
+                                        sigma=sam_setting(opt_cfg, 'friendlysam_sigma'),
+                                        lmbda=sam_setting(opt_cfg, 'friendlysam_lambda'),
                                         adaptive=adaptive,
-                                        eta=sam_setting(opt_cfg, 'asam_eta', 0.01),
+                                        eta=sam_setting(opt_cfg, 'asam_eta'),
                                         perturb_eps=1e-12,
                                         momentum=opt_cfg.momentum,
                                         nesterov=opt_cfg.nesterov,
