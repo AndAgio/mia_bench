@@ -1,3 +1,6 @@
+"""Helpers of the SAM-like optimizers: BatchNorm statistics, ASAM's normalization, and the state of the
+base optimizer.
+"""
 import contextlib
 import copy
 from collections import defaultdict
@@ -7,6 +10,7 @@ from torch.nn.modules.batchnorm import _BatchNorm
 
 
 def disable_running_stats(model):
+    """Stop the model's BatchNorm layers from updating their running statistics, e.g. in the perturbed pass."""
     def _disable(module):
         # Every BatchNorm type (1d, 2d, 3d, synchronized). Only back up the momentum once, so that disabling twice in
         # a row (e.g. ESAM's sharpness and update passes) does not replace the backup with 0.
@@ -18,6 +22,7 @@ def disable_running_stats(model):
 
 
 def enable_running_stats(model):
+    """Let the model's BatchNorm layers update their running statistics again."""
     def _enable(module):
         if isinstance(module, _BatchNorm) and hasattr(module, "backup_momentum"):
             module.momentum = module.backup_momentum
@@ -44,9 +49,11 @@ def asam_param_groups(model: nn.Module) -> list:
 
 
 class BaseOptimizerStateMixin:
-    """For optimizers wrapping a base optimizer (SAM and its variants), whose state (e.g. the SGD momentum
-    buffers) lives in the base optimizer: checkpoints include it, and loading one keeps the parameter groups
-    shared between wrapper and base optimizer, so that learning rate schedulers keep reaching the base optimizer."""
+    """The state of an optimizer that wraps a base optimizer, as SAM and its variants do.
+
+    The base optimizer holds the state, e.g. SGD's momentum buffers: checkpoints include it, and loading one keeps
+    the parameter groups shared between wrapper and base optimizer, so that the learning rate schedulers keep
+    reaching the base optimizer."""
 
     def for_objective(self, name: str):
         """Optimizer for another loss that the same model minimizes in separate steps (e.g. the MMD term of the MMD
@@ -61,6 +68,7 @@ class BaseOptimizerStateMixin:
         return objectives[name]
 
     def state_dict(self) -> dict:
+        """Return the state, with the base optimizer's and that of the optimizers of other objectives."""
         state_dict = super().state_dict()
         state_dict['base_optimizer'] = self.base_optimizer.state_dict()
         objectives = self.__dict__.get('_objectives', {})
@@ -70,6 +78,7 @@ class BaseOptimizerStateMixin:
         return state_dict
 
     def load_state_dict(self, state_dict: dict) -> None:
+        """Load a state saved by state_dict, keeping the parameter groups shared with the base optimizer."""
         state_dict = dict(state_dict)
         base_optimizer_state = state_dict.pop('base_optimizer', None)
         objectives_state = state_dict.pop('objectives', {})
@@ -86,6 +95,7 @@ class BaseOptimizerStateMixin:
             objective_optimizer.param_groups = self.param_groups
 
     def __getstate__(self) -> dict:
+        """Return the state to pickle or copy, with the base optimizer and the wrapper's own settings."""
         # torch only keeps defaults, state and param_groups, which loses the base optimizer and the wrapper's own
         # settings (e.g. k or beta), so copies (e.g. the sub-model optimizers of MIST) could not step. Keep them too,
         # leaving out private attributes, callables bound to this instance (e.g. the step wrapper installed by
@@ -98,6 +108,7 @@ class BaseOptimizerStateMixin:
 
 
 def whether_to_sync(model, sync=False):
+    """Return a context in which DDP does not synchronize the model's gradients, unless sync."""
     if not sync:
         return model.no_sync()
     else:

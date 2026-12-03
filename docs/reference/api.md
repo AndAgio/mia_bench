@@ -8,6 +8,7 @@ experiment's samples and results.
 | [Extending](api/extending.md) | The base classes of defenses and attacks, and the training loop. |
 | [Defenses](api/defenses.md) | One class per defense. |
 | [Attacks](api/attacks.md) | One class per attack. |
+| [Optimizers](api/optimizers.md) | The sharpness-aware optimizers and the learning rate schedulers. |
 | [Experiment](api/experiment.md) | The auditing, calibration and shadow samples, the shadow models, and the results. |
 
 ```{toctree}
@@ -16,5 +17,6 @@ experiment's samples and results.
 api/extending
 api/defenses
 api/attacks
+api/optimizers
 api/experiment
 ```

@@ -5,6 +5,8 @@ defense. To install it and run a first experiment, see the [README](https://gith
 
 - [How an experiment runs](guide/experiment.md): the data split, the auditing, calibration and shadow samples, and
   the steps of a run
+- [Optimizers and schedules](guide/optimizers.md): the sharpness-aware optimizers, their settings, and the learning
+  rate schedules
 - [Defenses](defenses/index.md)
 - [Attacks](attacks/index.md), and the [decision rules](attacks/decision_rules.md) that turn their scores into
   decisions, by default the same for every attack or, with `--decision_rule attack`, as in each attack's paper
@@ -18,6 +20,7 @@ defense. To install it and run a first experiment, see the [README](https://gith
 :caption: Guide
 
 guide/experiment
+guide/optimizers
 ```
 
 ```{toctree}

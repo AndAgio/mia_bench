@@ -1,3 +1,4 @@
+"""ESAM (Du et al., ICLR 2022): SAM with stochastic weight perturbation and data selection."""
 import torch
 import random
 import math
@@ -6,7 +7,16 @@ from typing import Callable
 
 
 class ESAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
+    """Efficient SAM (Du et al., ICLR 2022, https://arxiv.org/abs/2110.03141).
+
+    Each step perturbs a random share beta of the parameter tensors, computing gradients only for those, and
+    updates on the share gamma of the batch whose loss the perturbation increases the most. The base optimizer
+    (SGD) makes the update.
+    """
     def __init__(self, params, base_optimizer, rho=0.05,beta=1.0,gamma=1.0,adaptive=False,eta=0.01,**kwargs):
+        """Wrap params, with rho the radius of the perturbation, beta and gamma the shares of tensors and samples,
+        and adaptive and eta the normalization of ASAM; the other keyword arguments go to base_optimizer.
+        """
         assert rho >= 0.0, f"Invalid rho, should be non-negative: {rho}"
         assert eta >= 0.0, f"Invalid eta, should be non-negative: {eta}"
         assert 0.0 < beta <= 1.0, f"Invalid beta, should be in (0, 1]: {beta}"
@@ -28,6 +38,9 @@ class ESAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def first_step(self, zero_grad=False):
+        """Move the weights by rho along the gradient, scaled by 1 / sqrt(beta) since only a share beta of the
+        tensors has a gradient (Eq. 5 of the paper).
+        """
         #first order sum 
         grad_norm = self._grad_norm()
         for group in self.param_groups:
@@ -53,6 +66,7 @@ class ESAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def second_step(self, zero_grad=False):
+        """Restore the original weights, and step the base optimizer with the gradient at the perturbed ones."""
         for group in self.param_groups:
             for p in group["params"]:
                 if p.grad is None or not self.state[p]: continue
@@ -64,17 +78,13 @@ class ESAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         if zero_grad: self.zero_grad()
 
     def step(self, closure: Callable, *args):
-        '''
-        Expects closure to be, with args its positional arguments (inputs, targets, ...), where every tensor holds
-        one entry per sample, so that the selected samples can be taken from all of them:
-        def closure(inputs, targets, mean=True, backward=True):
-            loss = self.criterion(self.model(inputs), targets)
-            if mean:
-                loss = loss.mean()
-            if backward:
-                loss.backward()
-            return loss
-        '''
+        """Take one ESAM step on the batch given by args.
+
+        The closure, called as ``closure(*args, mean, backward, run_stats)``, computes the loss of args (inputs,
+        targets, ...), averaged over the batch if mean, backpropagates it if backward, updates the BatchNorm running
+        statistics only if run_stats, and returns the loss and the outputs.
+        Every tensor of args holds one entry per sample, so that the selected samples can be taken from all of them.
+        """
         closure = torch.enable_grad()(closure)  # the closure should do a full forward-backward pass
 
         # Stochastic weight perturbation: each parameter tensor (the paper's "basic parameter unit", Appendix A.4) is
@@ -121,6 +131,7 @@ class ESAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         self.second_step()
 
     def _grad_norm(self):
+        """Return the gradients' norm over every parameter, each normalized as ASAM's in adaptive groups."""
         shared_device = self.param_groups[0]["params"][0].device  # put everything on the same device, in case of model parallelism
         norm = torch.norm(
                     torch.stack([
@@ -136,4 +147,5 @@ class ESAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         return norm
     
     def get_first_closure_outputs(self):
+        """Return the loss and the outputs of the last step's first, clean pass, which the training loop records."""
         return self.to_return

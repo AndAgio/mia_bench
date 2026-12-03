@@ -1,13 +1,17 @@
+"""LookSAM (Liu et al., CVPR 2022): a SAM step every k steps, its sharpness direction reused between."""
 import torch
 from .utils import BaseOptimizerStateMixin, asam_scale, get_global_gradient_norm
 from typing import Callable
 
 
 class LookSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
-    # Towards Efficient and Scalable Sharpness-Aware Minimization (Liu et al., CVPR 2022), Algorithm 1.
-    # Every k steps a SAM step, which also keeps the component g_v of the SAM gradient orthogonal to the gradient;
-    # on the other steps a single forward-backward pass, whose gradient g is updated with g + alpha * |g| / |g_v| * g_v.
-    # Projection and norms are taken over the whole model, as in the paper.
+    """LookSAM (Liu et al., CVPR 2022, https://arxiv.org/abs/2203.02714), Algorithm 1.
+
+    Every k steps a SAM step, which also keeps g_v, the component of the SAM gradient orthogonal to the
+    gradient; on the other steps a single forward and backward pass, whose gradient g becomes
+    g + alpha * norm(g) / norm(g_v) * g_v. Projection and norms are taken over the whole model, as in the
+    paper.
+    """
     def __init__(
         self,
         params,
@@ -20,6 +24,10 @@ class LookSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         perturb_eps: float = 1e-12,
         **kwargs,
     ):
+        """Wrap params, with rho the radius of the perturbation, k the number of steps between two SAM steps, alpha
+        the weight of the reused direction, adaptive and eta the normalization of ASAM, and perturb_eps a
+        stabilizer of the norms; the other keyword arguments go to base_optimizer.
+        """
         # k = 5 is the value the paper recommends. The paper only tunes alpha for ViTs with rho = 1.0 (best: 0.7);
         # with rho = 0.05, alpha = 0.7 makes the reused component several times larger than SAM's own, and ResNet-18
         # on CIFAR-10 barely trains, while alpha = 0.3 behaves close to SAM.
@@ -42,15 +50,18 @@ class LookSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         self.param_groups = self.base_optimizer.param_groups
 
     def __str__(self) -> str:
+        """Return the optimizer's name."""
         return 'LookSAM'
 
     def get_step(self) -> int:
+        """Return the number of steps taken, which the optimizer state keeps."""
         # The step counter lives in the optimizer state, so that it is saved in checkpoints and the optimizers of
         # other objectives (see for_objective) count their own steps.
         return self.state['looksam'].get('step', 0)
 
     @torch.no_grad()
     def first_step(self, zero_grad: bool = False) -> None:
+        """Move the weights by rho along the gradient, keeping the original weights and gradient."""
         device = self.param_groups[0]['params'][0].device
 
         grad_norm = get_global_gradient_norm(self.param_groups, device).add_(self.perturb_eps)
@@ -74,6 +85,9 @@ class LookSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def second_step(self, zero_grad: bool = False) -> None:
+        """Keep g_v, the component of the SAM gradient orthogonal to the gradient, then restore the original
+        weights and step the base optimizer.
+        """
         # p.grad holds the SAM gradient g_s: keep g_v = g_s - (g . g_s / |g|^2) g for the following steps.
         params = [p for group in self.param_groups for p in group['params']
                   if p.grad is not None and 'old_grad_p' in self.state[p]]
@@ -93,6 +107,9 @@ class LookSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def reuse_step(self, zero_grad: bool = False) -> None:
+        """Add to the gradient the last g_v, scaled to alpha times the norm of the gradient, and step the base
+        optimizer.
+        """
         # p.grad holds the gradient g: add the g_v of the last SAM step, rescaled to alpha times the norm of g.
         params = [p for group in self.param_groups for p in group['params']
                   if p.grad is not None and 'gv' in self.state[p]]
@@ -110,16 +127,13 @@ class LookSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def step(self, closure: Callable, *args):
-        '''
-        Expects closure to be, with args its positional arguments (inputs, targets, ...):
-        def closure(inputs, targets, mean=True, backward=True):
-            loss = self.criterion(self.model(inputs), targets)
-            if mean:
-                loss = loss.mean()
-            if backward:
-                loss.backward()
-            return loss
-        '''
+        """Take one LookSAM step on the batch given by args: a SAM step every k steps, from the first, and a
+        reuse step otherwise.
+
+        The closure, called as ``closure(*args, mean, backward, run_stats)``, computes the loss of args (inputs,
+        targets, ...), averaged over the batch if mean, backpropagates it if backward, updates the BatchNorm running
+        statistics only if run_stats, and returns the loss and the outputs.
+        """
         closure = torch.enable_grad()(closure)  # the closure should do a full forward-backward pass
         loss, outputs = closure(*args, mean=True, backward=True, run_stats=True)
         self.to_return = loss, outputs
@@ -135,4 +149,5 @@ class LookSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         self.state['looksam']['step'] = step + 1
 
     def get_first_closure_outputs(self):
+        """Return the loss and the outputs of the last step's first, clean pass, which the training loop records."""
         return self.to_return

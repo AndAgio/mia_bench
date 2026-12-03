@@ -1,17 +1,14 @@
+"""Cosine annealing of the learning rate, with a linear warmup and warm restarts."""
 import math
 import torch
 from torch.optim.lr_scheduler import _LRScheduler
 
 class CosineAnnealingWarmupRestarts(_LRScheduler):
-    """
-        optimizer (Optimizer): Wrapped optimizer.
-        first_cycle_steps (int): First cycle step size.
-        cycle_mult(float): Cycle steps magnification. Default: -1.
-        max_lr(float): First cycle's max learning rate. Default: 0.1.
-        min_lr(float): Min learning rate. Default: 0.001.
-        warmup_steps(int): Linear warmup step size. Default: 0.
-        gamma(float): Decrease rate of max learning rate by cycle. Default: 1.
-        last_epoch (int): The index of last epoch. Default: -1.
+    """Cosine annealing with a linear warmup at the start of each cycle, and warm restarts.
+
+    Each cycle, first_cycle_steps steps long and cycle_mult times longer after each restart, rises linearly from
+    min_lr to the cycle's peak in warmup_steps steps, then follows a cosine back to min_lr. The peak starts at max_lr
+    and is multiplied by gamma at each restart.
     """
     
     def __init__(self,
@@ -24,6 +21,7 @@ class CosineAnnealingWarmupRestarts(_LRScheduler):
                 gamma : float = 1.,
                 last_epoch : int = -1
         ):
+        """Wrap optimizer, and set its learning rate to the first step's."""
         assert warmup_steps < first_cycle_steps
         
         self.first_cycle_steps = first_cycle_steps # first cycle step size
@@ -44,6 +42,7 @@ class CosineAnnealingWarmupRestarts(_LRScheduler):
         self.init_lr()
     
     def init_lr(self):
+        """Set the optimizer's learning rate to the first step's: min_lr when warming up, max_lr otherwise."""
         self.base_lrs = [self.min_lr for _ in self.optimizer.param_groups]
         # Learning rate of the first step: min_lr when warming up, max_lr otherwise.
         for param_group, lr in zip(self.optimizer.param_groups, self.get_lr()):
@@ -51,6 +50,7 @@ class CosineAnnealingWarmupRestarts(_LRScheduler):
         self._last_lr = [param_group['lr'] for param_group in self.optimizer.param_groups]
     
     def get_lr(self):
+        """Return the learning rates at the current step of the cycle."""
         if self.step_in_cycle == -1:
             return self.base_lrs
         elif self.step_in_cycle < self.warmup_steps:
@@ -62,6 +62,7 @@ class CosineAnnealingWarmupRestarts(_LRScheduler):
                     for base_lr in self.base_lrs]
 
     def step(self, epoch=None):
+        """Move to the next step, or to `epoch`, restarting the cycle when it ends."""
         if epoch is None:
             epoch = self.last_epoch + 1
             self.step_in_cycle = self.step_in_cycle + 1

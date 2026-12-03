@@ -1,3 +1,4 @@
+"""WSAM (Yue et al., KDD 2023): SAM with the sharpness as a weighted regularization term."""
 import torch
 import torch.distributed as dist
 from typing import Callable
@@ -6,7 +7,12 @@ from .utils import BaseOptimizerStateMixin, asam_scale, disable_running_stats, e
 
 
 class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
-    # Sharpness-Aware Minimization Revisited: Weighted Sharpness as a Regularization Term.
+    """Weighted SAM (Yue et al., KDD 2023, https://arxiv.org/abs/2305.15817).
+
+    The update adds to the gradient a sharpness term, the gradient at the perturbed weights minus the one at
+    the original weights, weighted gamma / (1 - gamma). With decouple, the base optimizer (SGD) steps with
+    the gradient, and the sharpness term, times the learning rate, is applied apart.
+    """
     def __init__(
         self,
         params,
@@ -20,6 +26,11 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         max_norm=None,
         **kwargs,
     ):
+        """Wrap params, with rho the radius of the perturbation, gamma the weight of the sharpness term, sam_eps a
+        stabilizer of the gradient norm, adaptive and eta the normalization of ASAM, decouple whether the
+        sharpness term is applied apart from the base optimizer's step, and max_norm an optional clipping of the
+        gradients; the other keyword arguments go to base_optimizer.
+        """
         assert rho >= 0.0, f"Invalid rho, should be non-negative: {rho}"
         assert 0.0 <= gamma < 1.0, f"Invalid gamma, should be in [0, 1): {gamma}"
         assert eta >= 0.0, f"Invalid eta, should be non-negative: {eta}"
@@ -38,6 +49,7 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def first_step(self, zero_grad=False):
+        """Move the weights by rho along the gradient, keeping the gradient at the original weights."""
         grad_norm = self._grad_norm()
         for group in self.param_groups:
             scale = group["rho"] / (grad_norm + group["sam_eps"])
@@ -62,6 +74,7 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def second_step(self, zero_grad=False):
+        """Restore the original weights, and update them with the gradient and the sharpness term."""
         for group in self.param_groups:
             for p in group["params"]:
                 if p.grad is None:
@@ -97,16 +110,12 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
 
     @torch.no_grad()
     def step(self, closure: Callable, *args):
-        '''
-        Expects closure to be, with args its positional arguments (inputs, targets, ...):
-        def closure(inputs, targets, mean=True, backward=True):
-            loss = self.criterion(self.model(inputs), targets)
-            if mean:
-                loss = loss.mean()
-            if backward:
-                loss.backward()
-            return loss
-        '''
+        """Take one WSAM step on the batch given by args.
+
+        The closure, called as ``closure(*args, mean, backward, run_stats)``, computes the loss of args (inputs,
+        targets, ...), averaged over the batch if mean, backpropagates it if backward, updates the BatchNorm running
+        statistics only if run_stats, and returns the loss and the outputs.
+        """
         closure = torch.enable_grad()(closure)  # the closure should do a full forward-backward pass
         loss, outputs = closure(*args, mean=True, backward=True, run_stats=True)
         self.to_return = loss, outputs
@@ -115,6 +124,7 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         self.second_step()
 
     def _grad_norm(self):
+        """Return the gradients' norm over every parameter, each normalized as ASAM's in adaptive groups."""
         shared_device = self.param_groups[0]["params"][
             0
         ].device  # put everything on the same device, in case of model parallelism
@@ -132,4 +142,5 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         return norm
     
     def get_first_closure_outputs(self):
+        """Return the loss and the outputs of the last step's first, clean pass, which the training loop records."""
         return self.to_return

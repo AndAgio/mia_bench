@@ -210,7 +210,8 @@ from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTI
                                  OSLO_PAPER_VALIDATION_COPIES, OSLO_PAPER_REPLACEMENT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
-                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT, DEFAULT_SHADOW_DATASETS_FOLDER)
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT, DEFAULT_SHADOW_DATASETS_FOLDER,
+                                 SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO)
 
 
 def module_constant(path, name):
@@ -298,7 +299,10 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'n_auditing_samples': f"{cli_default('n_auditing_samples'):,}",
                       'audit_in_share': f"{cli_default('audit_in_perc'):.0%}",
                       # Inline code, which a substitution cannot enter.
-                      'shadow_datasets_folder': f'`{DEFAULT_SHADOW_DATASETS_FOLDER.name}/`'}
+                      'shadow_datasets_folder': f'`{DEFAULT_SHADOW_DATASETS_FOLDER.name}/`',
+                      'dp_sat_rho': f'{DP_SAT_PAPER_RHO:g}',
+                      # The default of each setting of the SAM-like optimizers, e.g. sam_default_esam_beta.
+                      **{f'sam_default_{name}': f'{value:g}' for name, value in SAM_VARIANT_DEFAULTS.items()}}
 
 
 def adv_reg_parameters():
@@ -438,6 +442,10 @@ METHOD_OPTIONS = {'hamp': ['defender_hamp_'], 'ldl': ['defender_ldl_'], 'purifie
                   'decision_rules': ['decision_rule', 'calibration_fpr', 'n_calibration_samples'],
                   'yoqo': ['n_shadows', 'attacker_yoqo_'],
                   'oslo': ['attacker_oslo_'],
+                  # The defender's options only: each has an --attacker_ twin, for the models the attacker trains.
+                  'optimizers': ['defender_optimizer', 'defender_lr', 'defender_weight_decay', 'defender_momentum',
+                                 'defender_nesterov', 'defender_sam_rho', 'defender_asam_eta', 'defender_esam_',
+                                 'defender_wsam_', 'defender_looksam_', 'defender_friendlysam_'],
                   'experiment': ['defender_data_split_perc', 'attacker_data_split_perc', 'n_auditing_samples',
                                  'audit_in_perc', 'n_calibration_samples', 'n_shadows', 'seed']}
 
@@ -454,6 +462,7 @@ API_SECTIONS = {
         'src.mia.defenses.base.DefendedModel',
         'src.mia.attacks.base_mia.BaseMIA',
         'src.trainer.train_manager.TrainManager',
+        'src.optimizers.utils.BaseOptimizerStateMixin',
     ],
     'defenses': [
         'src.mia.defenses.vanilla.VanillaDefender',
@@ -485,6 +494,15 @@ API_SECTIONS = {
         'src.mia.attacks.label_only.oslo.OsloMIA',
         'src.mia.attacks.label_only.dh_attack.DHAttack',
         'src.mia.attacks.label_only.yoqo.Yoqo',
+    ],
+    'optimizers': [
+        'src.optimizers.sam.SAM',
+        'src.optimizers.esam.ESAM',
+        'src.optimizers.wsam.WSAM',
+        'src.optimizers.look_sam.LookSAM',
+        'src.optimizers.friendly_sam.FriendlySAM',
+        'src.optimizers.schedulers.warmup.GradualWarmupScheduler',
+        'src.optimizers.schedulers.cosine_annealing.CosineAnnealingWarmupRestarts',
     ],
     'experiment': [
         'src.mia.helpers.auditing_data_manager.AuditingDatasetManager',
