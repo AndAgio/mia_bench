@@ -1,4 +1,6 @@
+"""The benchmark's datasets: loading them by name, and splitting them between defender and attacker."""
 import math
+from typing import Optional
 import os
 import warnings
 from torch.utils.data import Dataset
@@ -10,19 +12,23 @@ from torchvision.datasets import SVHN
 from torchvision.datasets import FashionMNIST
 from .cinic import Cinic10
 from .imagenet import ImageNet
-from .imagenet1k import ImageNet1K
+from .imagenet1k import ImageNet1K, kaggle_layout
 from .tinyimagenet import TinyImageNet
 from .gtsrb import GTSRB
 from .purchase import Purchase
 from .texas import Texas
 from .news import News
+from .synthetic import Synthetic
+from .subclass_synthetic import SubclassSynthetic
 from .helpers import MultiDatasets, MergedDataset, IndexedDataset, TargetOverrideDataset, DatasetSplitter
 
+from src.utils.variables import SYNTHETIC_DATASETS, SYNTHETIC_TRAIN_SHARE
 from src.utils.variables import DEFAULT_DATASETS_FOLDER, PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT, PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT, PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT
 from src.utils.configs import get_dataset_info_from_name
 
 
 def get_dataset_mean_std(dataset: str):
+    """Return the per-channel mean and standard deviation that normalize an image dataset's inputs."""
     # CIFAR-100 uses the CIFAR-10 statistics, as the repository did before they moved into this function.
     if dataset in ['cifar10', 'cifar100']:
         mean = [x / 255.0 for x in [125.3, 123.0, 113.9]]
@@ -36,7 +42,7 @@ def get_dataset_mean_std(dataset: str):
     elif dataset == 'cinic10':
         mean = [0.47889522, 0.47227842, 0.43047404]
         std = [0.24205776, 0.23828046, 0.25874835]
-    elif dataset in ['imagenet', 'imagenet1k']:
+    elif dataset == 'imagenet':
         mean = [0.485, 0.456, 0.406]
         std = [0.229, 0.224, 0.225]
     elif dataset == 'tinyimagenet':
@@ -50,8 +56,10 @@ def get_dataset_mean_std(dataset: str):
     return mean, std
 
 
-def import_dataset_by_name(dataset: str, datasets_folder: str = DEFAULT_DATASETS_FOLDER, logger: callable = None):
-    """Import and return the appropriate dataset based on the provided name."""
+def import_dataset_by_name(dataset: str, datasets_folder: str = DEFAULT_DATASETS_FOLDER, logger: callable = None,
+                           generation_seed: Optional[int] = None):
+    """Load a dataset by name, downloading it if needed, with its training and test sets merged into one
+    MergedDataset, whose original indices number the training samples first."""
     printer_func = print if logger is None else logger.print_it
     printer_func('Gathering dataset "{}". This may take a while...'.format(dataset))
 
@@ -68,7 +76,7 @@ def import_dataset_by_name(dataset: str, datasets_folder: str = DEFAULT_DATASETS
     elif dataset == 'cinic10':
         mean, std = get_dataset_mean_std(dataset)
         transform = transforms.Compose([transforms.ToTensor(), transforms.Normalize(mean=mean, std=std)])
-    elif dataset in ['imagenet', 'imagenet1k']:
+    elif dataset == 'imagenet':
         mean, std = get_dataset_mean_std(dataset)
         transform = transforms.Compose([transforms.Resize(256),
                                         transforms.CenterCrop(224),
@@ -85,6 +93,8 @@ def import_dataset_by_name(dataset: str, datasets_folder: str = DEFAULT_DATASETS
     elif dataset == 'texas':
         transform = None
     elif dataset == 'news':
+        transform = None
+    elif dataset in SYNTHETIC_DATASETS:
         transform = None
     else:
         raise ValueError('Dataset "{}" is not available!'.format(dataset))
@@ -114,17 +124,14 @@ def import_dataset_by_name(dataset: str, datasets_folder: str = DEFAULT_DATASETS
         test_dataset = Cinic10(root=root, train=False, download=True, transform=transform)
     elif dataset == 'imagenet':
         root = os.path.join(datasets_folder, 'imagenet')
-        train_dataset = ImageNet(root=root, split='train', download=True, transform=transform)
-        test_dataset = ImageNet(root=root, split='val', download=True, transform=transform)
-    elif dataset == 'imagenet1k':
-        root = os.path.join(datasets_folder, 'imagenet1k')
-        train_dataset = ImageNet1K(root=root, split='train', download=True, transform=transform)
-        test_dataset = ImageNet1K(root=root, split='val', download=True, transform=transform)
+        if kaggle_layout(root):
+            # The same images as Kaggle distributes them: folders of JPEG files rather than the official archives.
+            train_dataset = ImageNet1K(root=root, split='train', layout='kaggle', transform=transform)
+            test_dataset = ImageNet1K(root=root, split='val', layout='kaggle', transform=transform)
+        else:
+            train_dataset = ImageNet(root=root, split='train', download=True, transform=transform)
+            test_dataset = ImageNet(root=root, split='val', download=True, transform=transform)
     elif dataset == 'tinyimagenet':
-        # TODO: Fix loading Tiny ImageNet: TinyImageNet takes no download argument, so this branch raises a TypeError.
-        # Issue URL: https://github.com/AndAgio/mia_bench/issues/50
-        # Check whether the class should download the dataset itself, as the other datasets here do.
-        # assignees: AndAgio
         root = os.path.join(datasets_folder, 'tinyimagenet')
         train_dataset = TinyImageNet(root=root, train=True, transform=transform, download=True)
         test_dataset = TinyImageNet(root=root, train=False, transform=transform, download=True)
@@ -140,6 +147,12 @@ def import_dataset_by_name(dataset: str, datasets_folder: str = DEFAULT_DATASETS
         root = os.path.join(datasets_folder, 'news')
         train_dataset = News(root=root, train=True, transform=transform, download=True)
         test_dataset = News(root=root, train=False, transform=transform, download=True)
+    elif dataset in SYNTHETIC_DATASETS:
+        # Generated from its settings and seed (0 unless given), the same on every load; nothing is downloaded.
+        generator = {'synthetic': Synthetic, 'subclass_synthetic': SubclassSynthetic}[dataset]
+        options = dict(SYNTHETIC_DATASETS[dataset], seed=generation_seed or 0, train_share=SYNTHETIC_TRAIN_SHARE)
+        train_dataset = generator(train=True, **options)
+        test_dataset = generator(train=False, **options)
     elif dataset == 'gtsrb':
         root = os.path.join(datasets_folder, 'gtsrb')
         train_dataset = GTSRB(root=root, train=True, transform=transform, download=True)
@@ -149,7 +162,8 @@ def import_dataset_by_name(dataset: str, datasets_folder: str = DEFAULT_DATASETS
     # Merge the train and test datasets into a single dataset with a global index space, while preserving original indices
     datasets_list = [train_dataset, test_dataset]
     merged_dataset = MergedDataset(*datasets_list)
-    logger.print_it(f"Loaded dataset '{dataset}' with {len(train_dataset)} training samples and {len(test_dataset)} testing samples. Merged dataset has {len(merged_dataset)} samples in total.")
+    printer_func(f"Loaded dataset '{dataset}' with {len(train_dataset)} training samples and {len(test_dataset)} "
+                 f"testing samples. Merged dataset has {len(merged_dataset)} samples in total.")
     return merged_dataset
 
 def split_defender_attacker(merged_dataset, def_split: float, att_split: float, seed: int, logger: callable = None):
@@ -193,22 +207,15 @@ def split_defender_attacker(merged_dataset, def_split: float, att_split: float, 
     return chunks[:4]
 
 
-def get_defender_datas(dataset: str, datasets_folder: str = DEFAULT_DATASETS_FOLDER, def_split: float = 0.5, att_split: float = 0.5, seed: int= 12345, logger: callable = None):
-    """Return dataset splits packed into a `MultiDatasets` object.
+def get_defender_datas(dataset: str, datasets_folder: str = DEFAULT_DATASETS_FOLDER, def_split: float = 0.5,
+                       att_split: float = 0.5, seed: int= 12345, logger: callable = None,
+                       generation_seed: Optional[int] = None):
+    """Return the defender's training, validation and test sets ('train', 'val', 'test'), with the dataset's info.
 
-    Parameters:
-    - val_split: if >0 and <=1 treated as fraction of training set to use as validation; if >=1 treated as absolute number of samples.
-    - val_indices: explicit list of indices (w.r.t. original training set ordering) to use as validation. If provided, overrides `val_split`.
-    - val_seed: seed used when sampling a validation split randomly (deterministic if `val_shuffle` is True). If `None` and `rng` is provided, the external RNG will be used.
-    - val_shuffle: whether to shuffle training indices before taking a split.
-    - rng: optional `random.Random`-like instance (with `.shuffle(list)` and `.randint(a,b)`) to be used for sampling. If not provided, a `random.Random(val_seed)` instance is used when `val_seed` is provided, otherwise the module-level `random` is used.
-    - report_seed: if True, the function prints either the explicit `val_seed` (when used) or a small sample integer from the used RNG so that you can compare RNG states across scripts.
-
-    The function preserves original training indices for `val` by creating `torch.utils.data.Subset`
-    instances whose `.indices` attribute corresponds to the indices in the original full training set. This
-    allows mapping back to precomputed per-sample statistics (e.g., memorization scores).
+    The dataset is loaded with its training and test sets merged, then split by split_defender_attacker.
     """
-    merged_dataset = import_dataset_by_name(dataset=dataset, datasets_folder=datasets_folder, logger=logger)
+    merged_dataset = import_dataset_by_name(dataset=dataset, datasets_folder=datasets_folder, logger=logger,
+                                            generation_seed=generation_seed)
     # The merged dataset allows us to keep track of original indices across train/test splits, which is crucial for mapping back to precomputed per-sample statistics (e.g., memorization scores) that are typically computed on the original training set.
     chunks = split_defender_attacker(merged_dataset, def_split=def_split, att_split=att_split, seed=seed, logger=logger)
 
@@ -224,22 +231,15 @@ def get_defender_datas(dataset: str, datasets_folder: str = DEFAULT_DATASETS_FOL
     return data
 
 
-def get_attacker_datas(dataset: str, datasets_folder: str = DEFAULT_DATASETS_FOLDER, def_split: float = 0.5, att_split: float = 0.5, seed: int= 12345, logger: callable = None):
-    """Return dataset splits packed into a `MultiDatasets` object.
+def get_attacker_datas(dataset: str, datasets_folder: str = DEFAULT_DATASETS_FOLDER, def_split: float = 0.5,
+                       att_split: float = 0.5, seed: int= 12345, logger: callable = None,
+                       generation_seed: Optional[int] = None):
+    """Return the attacker's share of the dataset ('all'), with the dataset's info.
 
-    Parameters:
-    - val_split: if >0 and <=1 treated as fraction of training set to use as validation; if >=1 treated as absolute number of samples.
-    - val_indices: explicit list of indices (w.r.t. original training set ordering) to use as validation. If provided, overrides `val_split`.
-    - val_seed: seed used when sampling a validation split randomly (deterministic if `val_shuffle` is True). If `None` and `rng` is provided, the external RNG will be used.
-    - val_shuffle: whether to shuffle training indices before taking a split.
-    - rng: optional `random.Random`-like instance (with `.shuffle(list)` and `.randint(a,b)`) to be used for sampling. If not provided, a `random.Random(val_seed)` instance is used when `val_seed` is provided, otherwise the module-level `random` is used.
-    - report_seed: if True, the function prints either the explicit `val_seed` (when used) or a small sample integer from the used RNG so that you can compare RNG states across scripts.
-
-    The function preserves original training indices for `val` by creating `torch.utils.data.Subset`
-    instances whose `.indices` attribute corresponds to the indices in the original full training set. This
-    allows mapping back to precomputed per-sample statistics (e.g., memorization scores).
+    The dataset is loaded with its training and test sets merged, then split by split_defender_attacker.
     """
-    merged_dataset = import_dataset_by_name(dataset=dataset, datasets_folder=datasets_folder, logger=logger)
+    merged_dataset = import_dataset_by_name(dataset=dataset, datasets_folder=datasets_folder, logger=logger,
+                                            generation_seed=generation_seed)
     # The merged dataset allows us to keep track of original indices across train/test splits, which is crucial for mapping back to precomputed per-sample statistics (e.g., memorization scores) that are typically computed on the original training set.
     chunks = split_defender_attacker(merged_dataset, def_split=def_split, att_split=att_split, seed=seed, logger=logger)
 

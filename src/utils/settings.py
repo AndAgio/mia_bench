@@ -74,8 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
         
         # Dataset parameters
         parser.add_argument("--dataset", type=str, default="cifar100",
+                                help="Dataset of the experiment, split between the defender and the attacker",
                                 choices=["cifar10", "cifar100", "svhn", "fmnist", "cinic10", "imagenet", "tinyimagenet", "gtsrb",
-                                        "purchase", "texas", "news"],)
+                                        "purchase", "texas", "news", "synthetic", "subclass_synthetic"],)
         # parser.add_argument("--val_split", type=float, default=0.2,
         #                         help="percentage of training data to use for validation during defender model training",)
         parser.add_argument("--defender_data_split_perc", type=float, default=0.5,
@@ -110,6 +111,10 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--seed', type=int, default=12345,
                                 help="Random seed of the data split, of the auditing, calibration and shadow samples, "
                                      "and of the defender's and the attacker's training")
+        parser.add_argument('--synthetic_seed', type=int, default=None,
+                                help="Seed that generates a synthetic dataset (--dataset synthetic or "
+                                     "subclass_synthetic) with its settings in SYNTHETIC_DATASETS, in "
+                                     "src/utils/variables.py: each seed gives a dataset of its own. Unset: 0")
 
 
         # Model parameters
@@ -342,7 +347,9 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="Train on several GPUs with DDP, launched with torchrun. The batch sizes stay the global ones",)
         
         # Folders parameters
-        parser.add_argument('--datasets_folder', type=pathlib.Path, default=DEFAULT_DATASETS_FOLDER)
+        parser.add_argument('--datasets_folder', type=pathlib.Path, default=DEFAULT_DATASETS_FOLDER,
+                                help='Folder of the datasets, each in a folder of its own, downloaded there '
+                                     'on first use')
         parser.add_argument('--log_folder', type=pathlib.Path, default=DEFAULT_LOG_FOLDER)
         parser.add_argument('--models_folder', type=pathlib.Path, default=DEFAULT_MODELS_FOLDER)
         parser.add_argument('--resume_ckpts_folder', type=pathlib.Path, default=DEFAULT_RESUME_CKPTS_FOLDER)

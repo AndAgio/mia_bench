@@ -8,7 +8,7 @@ import pathlib
 import sys
 PATH_REPO = pathlib.Path(__file__).parent.parent.parent
 sys.path.append(str(PATH_REPO))
-from . import CIFAR10, CIFAR100, SVHN, FashionMNIST, ImageNet, TinyImageNet, ImageNet1K, Purchase, Texas, News, GTSRB
+from . import CIFAR10, CIFAR100, SVHN, FashionMNIST, ImageNet, TinyImageNet, Purchase, Texas, News, GTSRB
 from src.utils.variables import DEFAULT_DATASETS_FOLDER
 
 TRAIN_TEST = [{'train': True}, {'train': False}]
@@ -20,9 +20,8 @@ DOWNLOADS = {
     'svhn': ('SVHN', SVHN, [{'split': 'train'}, {'split': 'test'}], {'download': True}),
     'fmnist': ('FMNIST', FashionMNIST, TRAIN_TEST, {'download': True}),
     'gtsrb': ('GTSRB', GTSRB, TRAIN_TEST, {'download': True}),
-    'tinyimagenet': ('TinyImageNet', TinyImageNet, TRAIN_TEST, {}),
+    'tinyimagenet': ('TinyImageNet', TinyImageNet, TRAIN_TEST, {'download': True}),
     'imagenet': ('ImageNet', ImageNet, [{'split': 'train'}, {'split': 'val'}], {'download': True}),
-    'imagenet1k': ('ImageNet1K', ImageNet1K, [{'split': 'train'}, {'split': 'val'}], {'download': True}),
     'purchase': ('Purchase100', Purchase, TRAIN_TEST, {'download': True}),
     'texas': ('Texas100', Texas, TRAIN_TEST, {'download': True}),
     'news': ('News20', News, TRAIN_TEST, {'download': True}),

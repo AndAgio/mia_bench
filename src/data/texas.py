@@ -1,3 +1,4 @@
+"""Texas100: hospital discharge records with binary features, in 100 classes."""
 import os
 import torch
 import numpy as np
@@ -5,6 +6,9 @@ import urllib.request
 from torch.utils.data import Dataset, DataLoader
 
 class Texas(Dataset):
+    """Texas100, from the release of xehartnort/Purchase100-Texas100-datasets on GitHub, downloaded if
+    missing: its first 80% of records form the training set, the rest the test set.
+    """
     def __init__(self, root, train=True, transform=None, download=True):
         """
         Args:

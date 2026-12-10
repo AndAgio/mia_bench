@@ -156,7 +156,8 @@ class EvaluationTest(unittest.TestCase):
 
     def test_a_rule_that_calibrates_needs_calibration_samples(self):
         configs = SimpleNamespace(dataset=SimpleNamespace(base=SimpleNamespace(name='cifar10', data_folder='', seed=0,
-                                                                               def_split=.5, att_split=.5),
+                                                                               def_split=.5, att_split=.5,
+                                                                               generation_seed=None),
                                                           auditing=AuditingDataConfigs(n_auditing_samples=20),
                                                           shadow=None),
                                   model=None, attack=None, hash='h', log=None,

@@ -1,9 +1,11 @@
+"""GTSRB, the German Traffic Sign Recognition Benchmark."""
 import os
 import torch
 from torchvision import datasets, transforms
 from torch.utils.data import Dataset, DataLoader
 
 class GTSRB(Dataset):
+    """GTSRB's training or test set, from torchvision; without a transform, images are resized to 32x32."""
     def __init__(self, root, train=True, transform=None, download=True):
         """
         Args:

@@ -1,3 +1,4 @@
+"""ImageNet 2012 (ILSVRC2012) classification, from its archives."""
 import warnings
 import subprocess
 import pathlib
@@ -20,7 +21,7 @@ META_FILE = "meta.bin"
 
 
 class ImageNet(ImageFolder):
-    """`ImageNet <http://image-net.org/>`_ 2012 Classification Dataset.
+    """ImageNet 2012 (ILSVRC2012) classification, https://image-net.org: its training or validation set.
 
     Args:
         root (string): Root directory of the ImageNet Dataset.
@@ -41,6 +42,9 @@ class ImageNet(ImageFolder):
     """
 
     def __init__(self, root: str, split: str = 'train', download: bool = True, **kwargs: Any) -> None:
+        """Load the split from the archives in root, extracting them; if missing and download, fetch them with
+        wget from image-net.org, which needs an account.
+        """
         root = self.root = os.path.expanduser(root)
         if download is True:
             if not self.check_files_in_folder():
@@ -65,6 +69,7 @@ class ImageNet(ImageFolder):
                              for cls in clss}
 
     def parse_archives(self) -> None:
+        """Extract the devkit and the split's archive, unless done before."""
         print('Parsing archives...')
         if not check_integrity(os.path.join(self.root, META_FILE)):
             parse_devkit_archive(self.root)
@@ -78,12 +83,15 @@ class ImageNet(ImageFolder):
 
     @property
     def split_folder(self) -> str:
+        """Return the split's folder."""
         return os.path.join(self.root, self.split)
 
     def extra_repr(self) -> str:
+        """Return the split, for printing."""
         return "Split: {split}".format(**self.__dict__)
 
     def check_files_in_folder(self) -> bool:
+        """Return whether the three archives are in the root folder."""
         print('Checking if files are available in folder: {}'.format(self.root))
         for _, file_tuple in ARCHIVE_META.items():
             file_path = os.path.join(self.root, file_tuple[0])
@@ -94,6 +102,7 @@ class ImageNet(ImageFolder):
             return True
     
     def download_files(self):
+        """Download the archives from image-net.org with wget."""
         this_file_path = pathlib.Path(__file__).parent.resolve()
         data_folder = os.path.join(this_file_path, '..', '..', self.root)
         print('data_folder: {}'.format(data_folder))
@@ -105,6 +114,7 @@ class ImageNet(ImageFolder):
 
 
 def load_meta_file(root: str, file: Optional[str] = None) -> Tuple[Dict[str, str], List[str]]:
+    """Return the class names by WordNet id and the validation labels, from the devkit's meta file."""
     if file is None:
         file = META_FILE
     file = os.path.join(root, file)
@@ -118,6 +128,7 @@ def load_meta_file(root: str, file: Optional[str] = None) -> Tuple[Dict[str, str
 
 
 def _verify_archive(root: str, file: str, md5: str) -> None:
+    """Raise an error if the archive is missing or corrupted."""
     if not check_integrity(os.path.join(root, file), md5):
         msg = ("The archive {} is not present in the root directory or is corrupted. "
                "You need to download it externally and place it in {}.")

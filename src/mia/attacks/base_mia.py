@@ -61,7 +61,8 @@ class BaseMIA(Loggable):
                                 def_split=self.base_dataset_configs.def_split,
                                 att_split=self.base_dataset_configs.att_split,
                                 seed=self.seed,
-                                logger=self.logger)
+                                logger=self.logger,
+                                generation_seed=self.base_dataset_configs.generation_seed)
         self.attacker_data_distribution = None
         if self.requires_auxiliary_data or self.needs_calibration():
             self.attacker_data_distribution = get_attacker_datas(dataset=self.base_dataset_configs.name,
@@ -69,7 +70,8 @@ class BaseMIA(Loggable):
                                                             def_split=self.base_dataset_configs.def_split,
                                                             att_split=self.base_dataset_configs.att_split,
                                                             seed=self.seed,
-                                                            logger=self.logger)
+                                                            logger=self.logger,
+                                                            generation_seed=self.base_dataset_configs.generation_seed)
         self.audit_manager = AuditingDatasetManager(defender_datasets=self.defender_datasets,
                                                     configs=self.audit_configs,
                                                     logger=logger)

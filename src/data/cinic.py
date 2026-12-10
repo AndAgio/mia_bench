@@ -1,3 +1,4 @@
+"""CINIC-10 (Darlow et al., 2018): the classes of CIFAR-10, with images from CIFAR-10 and ImageNet."""
 import os
 from pathlib import Path
 from torchvision import datasets, transforms
@@ -7,6 +8,7 @@ import tarfile
 
 
 class Cinic10(Dataset):
+    """CINIC-10's training or test set, downloaded from the University of Edinburgh's DataShare if missing."""
     def __init__(self, root, train=True, transform=None, download=True):
         """
         Args:
@@ -35,9 +37,10 @@ class Cinic10(Dataset):
             transform=self.transform
         )
 
-        self.classes, self.class_to_idx = self._find_classes(data_path)
-        self.samples = self.make_dataset(data_path, self.class_to_idx)
-        self.targets = [s[1] for s in self.samples]
+        # The classes, samples and labels that the items come with: those of the ImageFolder.
+        self.classes, self.class_to_idx = self.dataset.classes, self.dataset.class_to_idx
+        self.samples = self.dataset.samples
+        self.targets = self.dataset.targets
 
     def _default_transform(self):
         """Default transform for the CINIC-10 dataset."""

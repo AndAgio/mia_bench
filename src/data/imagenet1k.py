@@ -1,3 +1,4 @@
+"""ImageNet-1K (ILSVRC2012) classification, from its archives or a Kaggle layout of folders."""
 
 import os
 import pathlib
@@ -55,6 +56,7 @@ class ImageNet1K(ImageFolder):
         download: bool = False,
         **kwargs: Any,
     ) -> None:
+        """Load the split, from the archives in root (layout ilsvrc) or from class folders (layout kaggle)."""
         root = self.root = os.path.expanduser(str(root))
         self.split = verify_str_arg(split, "split", ("train", "val"))
         self.layout = verify_str_arg(layout, "layout", ("ilsvrc", "kaggle"))
@@ -119,9 +121,11 @@ class ImageNet1K(ImageFolder):
 
     @property
     def split_folder(self) -> str:
+        """Return the split's folder."""
         return os.path.join(self.root, self.split)
 
     def _check_archives_present(self) -> bool:
+        """Return whether the archives are in the root folder."""
         ok = True
         for _, (fname, _) in ARCHIVE_META.items():
             path = os.path.join(self.root, fname)
@@ -151,6 +155,7 @@ class ImageNet1K(ImageFolder):
             p.wait()
 
     def _parse_archives_ilsvrc(self) -> None:
+        """Extract the devkit and the split's archive, unless done before."""
         # Devkit -> meta.bin with wnid mapping + val wnids
         if not check_integrity(os.path.join(self.root, META_FILE)):
             parse_devkit_archive(self.root)
@@ -163,10 +168,18 @@ class ImageNet1K(ImageFolder):
                 parse_val_archive(self.root)
 
     def extra_repr(self) -> str:
+        """Return the split and the layout, for printing."""
         return f"Split: {self.split}, Layout: {self.layout}"
 
 
 # ----------------------------- shared utilities ------------------------------
+
+def kaggle_layout(root: str) -> bool:
+    """Return whether root holds ImageNet as Kaggle distributes it, a train folder of class folders, rather than the
+    official training archive (from which ImageNet extracts the same folders)."""
+    return (os.path.isdir(os.path.join(root, 'train'))
+            and not os.path.exists(os.path.join(root, ARCHIVE_META['train'][0])))
+
 
 def load_meta_file(root: str, file: Optional[str] = None) -> Tuple[Dict[str, Tuple[str, ...]], List[str]]:
     """Load meta.bin, which contains (wnid->classes dict, val_wnids list)."""
@@ -181,6 +194,7 @@ def load_meta_file(root: str, file: Optional[str] = None) -> Tuple[Dict[str, Tup
 
 
 def _verify_archive(root: str, file: str, md5: str) -> None:
+    """Raise an error if the archive is missing or corrupted."""
     if not check_integrity(os.path.join(root, file), md5):
         msg = ("The archive {} is not present in the root directory or is corrupted. "
                "You need to download it externally and place it in {}.")

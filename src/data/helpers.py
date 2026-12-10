@@ -1,3 +1,4 @@
+"""Dataset wrappers that keep each sample's original index, and the splitting of datasets."""
 import warnings
 import torch
 from torch.utils.data import Dataset, ConcatDataset, Subset
@@ -18,7 +19,13 @@ def _unpack_item(item):
     return item, None
 
 class IndexTrackingMixin:
+    """The original-index tracking of the dataset wrappers.
+
+    Each wrapper yields its samples as (x, y, original index, position), and keeps original_indices, its
+    samples' original indices in order, and _orig_to_local, the position of each.
+    """
     def get_indices(self, mode: str = 'original', to_torch: bool = False):
+        """Return the samples' original indices (mode 'original') or positions ('current'), as a list or a tensor."""
         if mode == 'current':
             indices = self.get_current_current_indices()
         elif mode == 'original':
@@ -28,8 +35,13 @@ class IndexTrackingMixin:
         return torch.as_tensor(indices, dtype=torch.long) if to_torch else indices
 
     def get_all_targets(self, to_torch: bool = False):
-        """Return labels in this wrapper's current sample order."""
-        targets = [self[index][1] for index in range(len(self))]
+        """Return labels in this wrapper's current sample order.
+
+        As a tensor, they are read from the label lists of the datasets beneath, when those keep one, without loading
+        the samples (see stored_labels).
+        """
+        stored = stored_labels(self) if to_torch else None
+        targets = stored if stored is not None else [self[index][1] for index in range(len(self))]
         if not to_torch:
             return targets
         if not targets:
@@ -39,10 +51,7 @@ class IndexTrackingMixin:
         return torch.as_tensor(targets)
 
     def get_current_original_indices(self) -> List[int]:
-        """
-        1. Returns the original/global indices of the samples currently 
-        present in this specific dataset layer.
-        """
+        """Return the original indices of this dataset's samples, in order."""
         return list(self.original_indices)
     
     def position_of(self, original_index: int) -> int:
@@ -53,17 +62,11 @@ class IndexTrackingMixin:
             raise KeyError(f"{type(self).__name__} has no sample with original index {original_index}") from None
 
     def get_current_current_indices(self) -> List[int]:
-        """
-        1. Returns the current local indices of the samples in this dataset layer.
-        This is just a range from 0 to len(self) - 1, but it's useful for clarity and consistency.
-        """
+        """Return the samples' positions, 0 to len(self) - 1."""
         return list(range(len(self)))
 
     def get_root_original_indices(self) -> List[int]:
-        """
-        2. Traverses down the wrapper chain to the very first tracked dataset 
-        (e.g., the MergedDataset) and returns the full list of all originally available indices.
-        """
+        """Return the original indices of the innermost tracked dataset beneath this one, e.g. the merged dataset."""
         current = self
         # Keep digging into the wrapped datasets as long as they also track indices
         while hasattr(current, 'dataset') and hasattr(current.dataset, 'original_indices'):
@@ -91,7 +94,11 @@ def _inherited_original_indices(dataset: Dataset) -> Optional[List[int]]:
 
 # Notice we inherit from Dataset AND IndexTrackingMixin
 class IndexedDataset(Dataset, IndexTrackingMixin):
+    """Gives a dataset original indices: those given, those of the datasets it wraps, or its positions."""
     def __init__(self, dataset: Dataset, original_indices: List[int] = None):
+        """Wrap dataset, with original_indices if given, else those it carries (also through torch's Subset or
+        ConcatDataset), else its positions.
+        """
         self.dataset = dataset
         if original_indices is not None:
             self.original_indices = original_indices
@@ -111,9 +118,11 @@ class IndexedDataset(Dataset, IndexTrackingMixin):
         self._orig_to_local = {orig: local for local, orig in enumerate(self.original_indices)}
 
     def __len__(self) -> int:
+        """Return the number of samples."""
         return len(self.dataset)
 
     def __getitem__(self, idx: int):
+        """Return sample idx as (x, y, original index, idx)."""
         item = self.dataset[idx]
         if isinstance(item, (tuple, list)) and len(item) >= 3:
             x, y, orig_idx = item[0], item[1], item[2]
@@ -124,7 +133,12 @@ class IndexedDataset(Dataset, IndexTrackingMixin):
 
 
 class MergedDataset(Dataset, IndexTrackingMixin):
+    """Concatenates datasets and their original indices; raw datasets are numbered one after the other.
+
+    A sample whose original index is already present is left out, with a warning.
+    """
     def __init__(self, *datasets: Dataset):
+        """Merge the datasets, which must all be tracked or all be raw."""
         if not datasets:
             raise ValueError("At least one dataset must be provided to MergedDataset.")
 
@@ -189,10 +203,12 @@ class MergedDataset(Dataset, IndexTrackingMixin):
         self._orig_to_local = {orig: local for local, orig in enumerate(self.original_indices)}
 
     def __len__(self) -> int:
+        """Return the number of samples."""
         # The true length is now the number of unique samples
         return len(self.kept_concat_indices)
 
     def __getitem__(self, idx: int):
+        """Return sample idx as (x, y, original index, idx)."""
         # Route the local idx through our filter array to get the correct item
         # from the underlying ConcatDataset
         concat_idx = self.kept_concat_indices[idx]
@@ -208,7 +224,11 @@ class MergedDataset(Dataset, IndexTrackingMixin):
 
 
 class SubsampledDataset(Dataset, IndexTrackingMixin):
+    """The samples of a dataset with the given original indices, in that order."""
     def __init__(self, dataset: Dataset, original_indices: Sequence[int], strict: bool = True):
+        """Take the samples of dataset with these original indices: strict raises if one is missing, otherwise
+        the missing ones are left out.
+        """
         if not hasattr(dataset, '_orig_to_local'):
             dataset = IndexedDataset(dataset)
         self.dataset = dataset
@@ -237,9 +257,11 @@ class SubsampledDataset(Dataset, IndexTrackingMixin):
         return cls(dataset, [dataset.original_indices[int(position)] for position in positions], strict=strict)
 
     def __len__(self) -> int:
+        """Return the number of samples."""
         return len(self.local_to_parent_local)
 
     def __getitem__(self, idx: int):
+        """Return sample idx as (x, y, original index, idx)."""
         # We only take the first 3 items from the parent, dropping the parent's `idx`.
         # Then we append our own `idx`.
         x, y, orig_idx, _ = self.dataset[self.local_to_parent_local[idx]]
@@ -247,7 +269,9 @@ class SubsampledDataset(Dataset, IndexTrackingMixin):
 
 
 class ConstantLabelDataset(Dataset, IndexTrackingMixin):
+    """A dataset whose samples all have the same label, e.g. 1 for members."""
     def __init__(self, dataset: Dataset, constant_label: Any):
+        """Wrap dataset, with constant_label as the label of every sample."""
         if not hasattr(dataset, 'original_indices'):
             dataset = IndexedDataset(dataset)
         self.dataset = dataset
@@ -256,9 +280,11 @@ class ConstantLabelDataset(Dataset, IndexTrackingMixin):
         self._orig_to_local = self.dataset._orig_to_local
 
     def __len__(self) -> int:
+        """Return the number of samples."""
         return len(self.dataset)
 
     def __getitem__(self, idx: int):
+        """Return sample idx as (x, y, original index, idx)."""
         item = self.dataset[idx]
         if isinstance(item, (tuple, list)) and len(item) >= 3:
             x, _, orig_idx = item[0], item[1], item[2]
@@ -271,6 +297,7 @@ class ConstantLabelDataset(Dataset, IndexTrackingMixin):
 class TargetOverrideDataset(Dataset, IndexTrackingMixin):
     """Preserve samples and tracked indices while replacing their targets."""
     def __init__(self, dataset: Dataset, targets):
+        """Wrap dataset, with targets[i] as the label of sample i."""
         if len(dataset) != len(targets):
             raise ValueError(
                 f"Expected one target per sample, got {len(targets)} targets for {len(dataset)} samples."
@@ -283,9 +310,11 @@ class TargetOverrideDataset(Dataset, IndexTrackingMixin):
         self._orig_to_local = dict(dataset._orig_to_local)
 
     def __len__(self) -> int:
+        """Return the number of samples."""
         return len(self.dataset)
 
     def __getitem__(self, idx: int):
+        """Return sample idx as (x, y, original index, idx)."""
         item = self.dataset[idx]
         x = item[0]
         orig_idx = item[2] if isinstance(item, (tuple, list)) and len(item) >= 3 else self.original_indices[idx]
@@ -317,6 +346,7 @@ def get_dataset_transform(dataset: Dataset):
 class AugmentWrappedDataset(Dataset, IndexTrackingMixin):
     """Wraps a dataset to apply additional transformations."""
     def __init__(self, base_dataset: Dataset, extra_transform: transforms.Compose = None):
+        """Wrap base_dataset, applying extra_transform to each input as it is read."""
         self.base_dataset = base_dataset
         self.extra_transform = extra_transform
         assert hasattr(base_dataset, 'original_indices'), "Base dataset must have 'original_indices' for tracking original indices in this project!"
@@ -325,9 +355,11 @@ class AugmentWrappedDataset(Dataset, IndexTrackingMixin):
         self._orig_to_local = self.base_dataset._orig_to_local
 
     def __len__(self):
+        """Return the number of samples."""
         return len(self.base_dataset)
 
     def __getitem__(self, idx):
+        """Return sample idx as (x, y, original index, idx), x transformed."""
         item = self.base_dataset[idx]
         if isinstance(item, (tuple, list)) and len(item) >= 3:
             x, y, orig_idx = item[0], item[1], item[2]
@@ -341,8 +373,54 @@ class AugmentWrappedDataset(Dataset, IndexTrackingMixin):
         return x, y, orig_idx, idx
 
 
+def stored_labels(dataset: Dataset) -> Optional[list]:
+    """Return the labels of dataset's samples, in order, from the label lists that the datasets beneath keep (e.g.
+    CIFAR-10's targets, or the class of each image file), without loading any sample; None if one of them keeps none.
+
+    Reading a label this way gives the same value as reading the sample: an image dataset reads the label from its
+    list, and opens the file only for the pixels.
+    """
+    if isinstance(dataset, ConstantLabelDataset):
+        return [dataset.constant_label] * len(dataset)
+    if isinstance(dataset, TargetOverrideDataset):
+        return list(dataset.targets)
+    if isinstance(dataset, MergedDataset):
+        parts = [stored_labels(part) for part in dataset.concat_dataset.datasets]
+        if any(part is None for part in parts):
+            return None
+        concatenated = [label for part in parts for label in part]
+        return [concatenated[i] for i in dataset.kept_concat_indices]
+    if isinstance(dataset, SubsampledDataset):
+        parent = stored_labels(dataset.dataset)
+        return None if parent is None else [parent[i] for i in dataset.local_to_parent_local]
+    if isinstance(dataset, IndexedDataset):
+        return stored_labels(dataset.dataset)
+    if isinstance(dataset, AugmentWrappedDataset):
+        return stored_labels(dataset.base_dataset)
+    if isinstance(dataset, Subset):
+        parent = stored_labels(dataset.dataset)
+        return None if parent is None else [parent[int(i)] for i in dataset.indices]
+    if isinstance(dataset, ConcatDataset):
+        parts = [stored_labels(part) for part in dataset.datasets]
+        return None if any(part is None for part in parts) else [label for part in parts for label in part]
+    # A dataset of raw samples: its own label list, unless a target transform changes the labels it yields.
+    if getattr(dataset, 'target_transform', None) is not None:
+        return None
+    for attribute in ('targets', 'labels'):
+        labels = getattr(dataset, attribute, None)
+        if labels is not None and len(labels) == len(dataset):
+            return list(labels)
+    return None
+
+
 class MultiDatasets():
+    """Named datasets, e.g. the 'train', 'val' and 'test' sets, with the dataset's info: its input size,
+    channels and classes.
+    """
     def __init__(self, datasets: list[Dataset] = None, ids: list[str] = None, info: dict = None):
+        """Hold the datasets under their ids, given together, and the info."""
+        if (datasets is None) != (ids is None):
+            raise ValueError('MultiDatasets takes the datasets and their ids together, or neither.')
         if datasets is not None and ids is not None:
             assert len(datasets) == len(ids)
             self.datasets = {ids[i]: datasets[i] for i in range(len(datasets))}
@@ -352,41 +430,51 @@ class MultiDatasets():
             self.info = info
         
     def add(self, dataset: Dataset, id: str):
+        """Add the dataset under id, or replace the one there."""
         self.datasets[id] = dataset
 
     def update(self, dataset: Dataset, id: str):
+        """Replace the dataset under an existing id."""
         if id in self.datasets.keys():
             self.datasets[id] = dataset
         else:
             raise KeyError(f"ID '{id}' not in datasets managed by {self}! Use add() to add new datasets.")
     
     def remove(self, id: str):
+        """Remove the dataset under id."""
         self.datasets.pop(id)
     
     def get(self, id: str):
+        """Return the dataset under id."""
         if id in self.datasets.keys():
             return self.datasets[id]
         else:
             raise KeyError(f"ID '{id}' not in datasets managed by {self}!")
         
     def n_splits(self):
+        """Return the number of datasets."""
         return len(self.datasets.keys())
     
     def get_ids(self):
+        """Return the datasets' ids."""
         return list(self.datasets.keys())
     
     def add_info(self, info: dict):
+        """Set the dataset's info: its input size, channels and classes."""
         self.info = info
 
     def get_info(self):
+        """Return the dataset's info."""
         return self.info
     
     def wrap(self, wrapper_class, **kwargs):
+        """Wrap every dataset in wrapper_class, with the given keyword arguments."""
         for id in self.datasets.keys():
             self.datasets[id] = wrapper_class(self.datasets[id], **kwargs)
 
 
 class DatasetSplitter:
+    """Splits a tracked dataset into SubsampledDatasets: stratified by class, or by a score."""
     @staticmethod
     def _proportions_to_counts(total_len: int, proportions: Sequence[float], normalize: bool = True) -> List[int]:
         """Converts proportions (e.g., [0.2, 0.8]) to absolute counts. With normalize=False, the proportions are
@@ -402,17 +490,18 @@ class DatasetSplitter:
     def split_stratified(dataset, proportions: Sequence[float], seed: int = 42, normalize: bool = True):
         """
         Splits into chunks while maintaining class balance.
-        Automatically extracts labels from the dataset's (x, y, orig_idx, curr_idx) tuples.
+        Reads the labels from the label lists of the datasets beneath (see stored_labels), or else from the dataset's
+        (x, y, orig_idx, curr_idx) tuples.
         With normalize=False, each proportion is a fraction of each class as given (see _proportions_to_counts).
         """
         np.random.seed(seed)
         
-        # 1. Automatically extract labels from the dataset
+        # 1. Extract the labels: from the label lists of the datasets beneath, or else by reading each sample
+        labels = stored_labels(dataset)
+        if labels is None:
+            labels = [dataset[local_idx][1] for local_idx in range(len(dataset))]
         label_to_indices = defaultdict(list)
-        for local_idx in range(len(dataset)):
-            # Unpack the 4-entry tuple
-            _, y, _, _ = dataset[local_idx]
-            
+        for local_idx, y in enumerate(labels):
             # If the label is a tensor (e.g., tensor(1)), convert to a python int/float
             if hasattr(y, 'item'):
                 y = y.item()

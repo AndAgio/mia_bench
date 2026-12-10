@@ -1,3 +1,4 @@
+"""20 Newsgroups, as TF-IDF features."""
 import os
 import torch
 import numpy as np
@@ -7,6 +8,9 @@ from sklearn.datasets import fetch_20newsgroups
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 class News(Dataset):
+    """20 Newsgroups' training or test set, as TF-IDF features over a vocabulary of max_features words fitted
+    on both, downloaded by scikit-learn if missing and cached in the root folder.
+    """
     def __init__(self, root, train=True, transform=None, max_features=134410, download=True):
         """
         Args:

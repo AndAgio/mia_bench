@@ -173,6 +173,23 @@ BOUNDARY_N_QUERIES = 2500
 QEBA_REDUCTION_FACTOR = 2
 # Datasets whose features are binary: noise robustness flips them instead of adding Gaussian noise.
 BINARY_FEATURE_DATASETS = ['purchase', 'texas']
+# Datasets whose samples are feature vectors rather than images: they take the tabular MLP.
+TABULAR_DATASETS = ['purchase', 'texas', 'news', 'synthetic', 'subclass_synthetic']
+
+# The synthetic datasets (src/data/synthetic.py and src/data/subclass_synthetic.py), generated rather than downloaded,
+# and their settings. --synthetic_seed picks the seed that generates them: each seed gives a dataset of its own. The
+# settings and the seed together identify the data in the runs' hashes, so that changing a value here trains new
+# models rather than reusing those of the old data. 20,000 samples give the defender and the attacker 10,000 each.
+SYNTHETIC_DATASETS = {
+    'synthetic': {'n_samples': 20000, 'sample_dimension': 100, 'n_patches': 2, 'noise': 1.0, 'signal_mu': 1.0,
+                  'label_flip_p': 0.1},
+    'subclass_synthetic': {'n_samples': 20000, 'sample_dimension': 50, 'n_classes': 2, 'signal_noise': 0.5,
+                           'n_subclasses': 2, 'subclasses_p': 0.1, 'subclasses_noises': 0.5,
+                           'subclasses_distances': 0.2},
+}
+# The share of a synthetic dataset's samples in its training set, the rest forming its test set; the benchmark merges
+# them and splits them again between defender and attacker.
+SYNTHETIC_TRAIN_SHARE = 0.8
 
 # Noise levels the noise robustness attack tries on its shadow model when --attacker_noise_robust_sigmas is unset.
 # Images: Gaussian standard deviations in pixels, spanning the authors' code's 0.02 to 0.1 (Choquette-Choo et al.).

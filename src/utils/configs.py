@@ -17,7 +17,8 @@ from src.utils.variables import (DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOL
                                  YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS, YOQO_PAPER_MAX_ITERATIONS,
                                  OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITECTURES,
                                  OSLO_PAPER_VALIDATION_COPIES, OSLO_FALLBACK_DATASET, OSLO_PAPER_REPLACEMENT,
-                                 OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS)
+                                 OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS,
+                                 TABULAR_DATASETS, SYNTHETIC_DATASETS)
 from dataclasses import field
 from pydantic.dataclasses import dataclass
 from pydantic import ConfigDict, Field, ValidationError, TypeAdapter
@@ -166,6 +167,8 @@ class DatasetConfigs:
     num_classes: Optional[int] = None
     info: Optional[dict] = None
     seed: int = 12345
+    # The seed that generates a synthetic dataset (see SYNTHETIC_DATASETS); None for the others, or 0.
+    generation_seed: Optional[int] = None
     # Percentages of the dataset to use for the defender and attacker after merging
     def_split: float = 0.5
     att_split: float = 0.5
@@ -203,7 +206,7 @@ def get_im_size_from_name(dataset: str):
         im_size = (224, 224)
     elif dataset == 'tinyimagenet':
         im_size = (64, 64)
-    elif dataset in ['texas', 'purchase', 'news']:
+    elif dataset in TABULAR_DATASETS:
         im_size = None  # For tabular datasets, the size is determined by the data itself
     else:
         raise ValueError('Dataset "{}" is not available!'.format(dataset))
@@ -232,6 +235,8 @@ def get_im_channels_from_name(dataset: str):
         im_channels = 600
     elif dataset == 'texas':
         im_channels = 6169
+    elif dataset in SYNTHETIC_DATASETS:
+        im_channels = SYNTHETIC_DATASETS[dataset]['sample_dimension']
     else:
         raise ValueError('Dataset "{}" is not available!'.format(dataset))
     return im_channels
@@ -259,6 +264,10 @@ def get_num_classes_from_name(dataset: str):
         num_classes = 100
     elif dataset == 'texas':
         num_classes = 100
+    elif dataset == 'synthetic':
+        num_classes = 2
+    elif dataset == 'subclass_synthetic':
+        num_classes = SYNTHETIC_DATASETS[dataset]['n_classes']
     else:
         raise ValueError('Dataset "{}" is not available!'.format(dataset))
     return num_classes
@@ -708,6 +717,11 @@ def get_relevant_settings(settings: Any, mode: str = 'attacker') -> Dict[str, An
     if mode == 'attacker' and getattr(settings, 'attacker_mode', None) in OSLO_MODES:
         # OSLO's surrogates leave out the target's architecture, so it sets which surrogates the attacker trains.
         relevant_settings['defender_model'] = settings.defender_model
+    if getattr(settings, 'dataset', None) in SYNTHETIC_DATASETS:
+        # The data itself: its generation settings in variables.py and its seed, so that runs on different synthetic
+        # data never share models.
+        relevant_settings['synthetic_data'] = {'settings': SYNTHETIC_DATASETS[settings.dataset],
+                                               'seed': getattr(settings, 'synthetic_seed', None) or 0}
     # Unset optional settings are left out, so that adding a new option does not change the hashes of existing runs.
     return {k: v for k, v in relevant_settings.items() if v is not None}
 
@@ -731,6 +745,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
     attacker_resume_ckpts_folder = settings.out_folder/'attackers'/attacker_hash/'resume_ckpts'
     defender_dataset_configs = DatasetConfigs(name=settings.dataset,
                                             data_folder=settings.datasets_folder,
+                                            generation_seed=getattr(settings, 'synthetic_seed', None),
                                             seed=settings.seed,
                                             def_split=settings.defender_data_split_perc,
                                             att_split=settings.attacker_data_split_perc)
@@ -744,7 +759,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                         auditing=attacker_auditing_configs,
                                         shadow=attacker_shadow_configs)
 
-    if settings.dataset in ['texas', 'purchase', 'news']:
+    if settings.dataset in TABULAR_DATASETS:
         assert settings.defender_model in ['tabular_mlp'], f"Dataset '{settings.dataset}' only supports tabular models! Please change the defender model or the dataset."
         assert settings.attacker_model in ['tabular_mlp'], f"Dataset '{settings.dataset}' only supports tabular models! Please change the attacker model or the dataset."
     defender_model_configs = ModelConfigs(model_name=settings.defender_model,
@@ -792,7 +807,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                                         randomness_quantization=settings.defender_mem_guard_randomness_quantization)
     elif settings.defender_mode in ['relax_loss', 'relaxloss', 'relax-loss']:
         # Unset options follow the per-modality choices of the paper (App. B.3) and of the official configs.
-        is_image_dataset = settings.dataset not in ["purchase", "news", "texas"]
+        is_image_dataset = settings.dataset not in TABULAR_DATASETS
         fallback = RELAXLOSS_IMAGE_FALLBACK_DATASET if is_image_dataset else RELAXLOSS_NONIMAGE_FALLBACK_DATASET
         official = RELAXLOSS_CODE_PARAMETERS.get(settings.dataset, RELAXLOSS_CODE_PARAMETERS[fallback])
         relax_alpha = settings.defender_relax_loss_alpha
@@ -811,7 +826,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
         # Unset lambda takes the paper's value for the dataset (Table 3), and unset attacker lr the authors' code's.
         adv_lambda = settings.defender_adv_reg_lambda
         if adv_lambda is None:
-            is_image_dataset = settings.dataset not in ["purchase", "news", "texas"]
+            is_image_dataset = settings.dataset not in TABULAR_DATASETS
             fallback = ADV_REG_IMAGE_FALLBACK_DATASET if is_image_dataset else ADV_REG_NONIMAGE_FALLBACK_DATASET
             adv_lambda = ADV_REG_PAPER_LAMBDAS.get(settings.dataset, ADV_REG_PAPER_LAMBDAS[fallback])
         attacker_lr = settings.defender_adv_reg_attacker_lr
@@ -865,7 +880,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
         # Unset plain epochs take the paper's value for image or non-image datasets (Sec. 5.4).
         plain_epochs = settings.defender_weighted_smoothing_plain_epochs
         if plain_epochs is None:
-            is_image_dataset = settings.dataset not in ["purchase", "news", "texas"]
+            is_image_dataset = settings.dataset not in TABULAR_DATASETS
             plain_epochs = WEIGHTED_SMOOTHING_PAPER_PLAIN_EPOCHS['image' if is_image_dataset else 'non_image']
         defender_defense_configs = WeightedSmoothingDefenseConfigs(sigma_noise=settings.defender_weighted_smoothing_sigma_noise,
                                                                 plain_epochs=plain_epochs)
@@ -890,7 +905,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
         # Unset lambda takes the paper's value for the dataset (Table 5).
         mmd_lambda = settings.defender_mmd_lambda
         if mmd_lambda is None:
-            is_image_dataset = settings.dataset not in ["purchase", "news", "texas"]
+            is_image_dataset = settings.dataset not in TABULAR_DATASETS
             fallback = MMD_IMAGE_FALLBACK_DATASET if is_image_dataset else MMD_NONIMAGE_FALLBACK_DATASET
             mmd_lambda = MMD_PAPER_LAMBDAS.get(settings.dataset, MMD_PAPER_LAMBDAS[fallback])
         defender_defense_configs = MmdDefenseConfigs(lmbd=mmd_lambda,

@@ -26,7 +26,8 @@ class BaseDefender(Loggable):
                                 def_split=self.dataset_configs.def_split,
                                 att_split=self.dataset_configs.att_split,
                                 seed=self.dataset_configs.seed,
-                                logger=self.logger)
+                                logger=self.logger,
+                                generation_seed=self.dataset_configs.generation_seed)
         self.untrained_model = get_model(model_name=self.model_configs.model_name,
                             im_channels=self.model_configs.im_channels,
                             num_classes=self.model_configs.num_classes,

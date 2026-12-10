@@ -41,6 +41,8 @@ TRAINING_DEFAULTS = {
     'purchase': {**SGD_PURCHASE_TRAINING},
     'texas': {**ADAMW_TABULAR_TRAINING},
     'news': {**ADAMW_TABULAR_TRAINING},
+    'synthetic': {**ADAMW_TABULAR_TRAINING},
+    'subclass_synthetic': {**ADAMW_TABULAR_TRAINING},
 }
 
 

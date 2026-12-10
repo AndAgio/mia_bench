@@ -1,3 +1,4 @@
+"""Purchase100: shopping records with binary features, in 100 classes."""
 import os
 import torch
 import numpy as np
@@ -6,6 +7,9 @@ from torch.utils.data import Dataset, DataLoader
 
 
 class Purchase(Dataset):
+    """Purchase100, from the release of xehartnort/Purchase100-Texas100-datasets on GitHub, downloaded if
+    missing: its first 80% of records form the training set, the rest the test set.
+    """
     def __init__(self, root, train=True, transform=None, download=True):
         """
         Args:
