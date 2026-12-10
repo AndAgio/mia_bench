@@ -5,6 +5,7 @@ defense. To install it and run a first experiment, see the [README](https://gith
 
 - [How an experiment runs](guide/experiment.md): the data split, the auditing, calibration and shadow samples, and
   the steps of a run
+- [Datasets](guide/datasets.md): the datasets, downloading them, and adding one
 - [Optimizers and schedules](guide/optimizers.md): the sharpness-aware optimizers, their settings, and the learning
   rate schedules
 - [Defenses](defenses/index.md)
@@ -20,6 +21,7 @@ defense. To install it and run a first experiment, see the [README](https://gith
 :caption: Guide
 
 guide/experiment
+guide/datasets
 guide/optimizers
 ```
 

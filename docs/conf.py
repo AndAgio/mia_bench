@@ -88,7 +88,8 @@ def setup(app):
 # ---- Tables generated from the code, so that the pages cannot drift from it ----
 DATASET_NAMES = {'cifar10': 'CIFAR-10', 'cifar100': 'CIFAR-100', 'cinic10': 'CINIC-10', 'svhn': 'SVHN',
                  'fmnist': 'Fashion-MNIST', 'gtsrb': 'GTSRB', 'tinyimagenet': 'Tiny ImageNet', 'imagenet': 'ImageNet',
-                 'purchase': 'Purchase', 'texas': 'Texas', 'news': 'News'}
+                 'purchase': 'Purchase', 'texas': 'Texas', 'news': 'News', 'synthetic': 'Synthetic',
+                 'subclass_synthetic': 'Subclass synthetic'}
 
 
 def write_if_changed(path: pathlib.Path, text: str):
@@ -202,6 +203,55 @@ def robust_parameters():
 
 write_generated('robust_parameters.md', robust_parameters())
 
+
+def datasets_table():
+    """Return the table of the datasets that --dataset accepts, with their inputs and classes."""
+    from src.utils.configs import get_dataset_info_from_name
+    from src.utils.settings import build_parser
+    choices = next(action.choices for action in build_parser()._actions if action.dest == 'dataset')
+    rows = []
+    for name in choices:
+        info = get_dataset_info_from_name(name)
+        size = info['im_size']
+        inputs = 'Features' if size is None else f"{info['im_channels']}×{size[0]}×{size[1]} images"
+        rows.append(f"| {DATASET_NAMES[name]} | `{name}` | {inputs} | {info['num_classes']} |")
+    return '\n'.join(['| Dataset | `--dataset` | Inputs | Classes |', '|---|---|---|---|', *rows, ''])
+
+
+write_generated('datasets.md', datasets_table())
+
+
+def synthetic_settings_table():
+    """Return the table of the synthetic datasets' settings, from SYNTHETIC_DATASETS."""
+    from src.utils.variables import SYNTHETIC_DATASETS
+    names = list(SYNTHETIC_DATASETS)
+    settings = list(dict.fromkeys(setting for values in SYNTHETIC_DATASETS.values() for setting in values))
+    format_value = lambda value: f'{value:,}' if isinstance(value, int) and value >= 1000 else f'{value:g}'
+    rows = [f"| `{setting}` | " + ' | '.join(format_value(SYNTHETIC_DATASETS[name][setting])
+                                             if setting in SYNTHETIC_DATASETS[name] else '' for name in names) + ' |'
+            for setting in settings]
+    header = '| Setting | ' + ' | '.join(f'`{name}`' for name in names) + ' |'
+    return '\n'.join([header, '|---' * (len(names) + 1) + '|', *rows, ''])
+
+
+write_generated('synthetic_settings.md', synthetic_settings_table())
+
+
+def keyword_default(path, function, argument):
+    """Return the default of a function's keyword argument, read from its module's source."""
+    node = next(node for node in ast.walk(ast.parse((REPO / path).read_text()))
+                if isinstance(node, ast.FunctionDef) and node.name == function)
+    names = [arg.arg for arg in node.args.args]
+    defaults = dict(zip(names[len(names) - len(node.args.defaults):], node.args.defaults))
+    return ast.literal_eval(defaults[argument])
+
+
+def dict_keys(path, name):
+    """Return the keys of a dict assigned at the top of a module, read from its source; its values may be any code."""
+    node = next(node for node in ast.parse((REPO / path).read_text()).body if isinstance(node, ast.Assign)
+                and any(getattr(target, 'id', None) == name for target in node.targets))
+    return [ast.literal_eval(key) for key in node.value.keys]
+
 from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTION_OF_VAL_SPLIT,  # noqa: E402
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS, BOUNDARY_N_QUERIES,
                                  NOISE_ROBUSTNESS_IMAGE_SIGMAS, NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES,
@@ -211,7 +261,7 @@ from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTI
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT, DEFAULT_SHADOW_DATASETS_FOLDER,
-                                 SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO)
+                                 SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO, SYNTHETIC_TRAIN_SHARE)
 
 
 def module_constant(path, name):
@@ -240,6 +290,12 @@ def cli_default(dest):
     """Return the default of a command-line option."""
     from src.utils.settings import build_parser
     return next(action.default for action in build_parser()._actions if action.dest == dest)
+
+
+def listed_names(archives):
+    """Return the file names of an archive table ({part: (file name, md5)}) as prose, in inline code."""
+    names = [f'`{file_name}`' for file_name, _ in archives.values()]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def listed(values, last='and'):
@@ -301,6 +357,14 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       # Inline code, which a substitution cannot enter.
                       'shadow_datasets_folder': f'`{DEFAULT_SHADOW_DATASETS_FOLDER.name}/`',
                       'dp_sat_rho': f'{DP_SAT_PAPER_RHO:g}',
+                      'synthetic_train_share': f'{SYNTHETIC_TRAIN_SHARE:.0%}',
+                      'default_dataset': DATASET_NAMES[cli_default('dataset')],
+                      # Inline code, which a substitution cannot enter.
+                      'datasets_folder': f"`{cli_default('datasets_folder').name}/`",
+                      'download_names': ', '.join(f'`{name}`'
+                                                  for name in dict_keys('src/data/__main__.py', 'DOWNLOADS')),
+                      'news_max_features': f"{keyword_default('src/data/news.py', '__init__', 'max_features'):,}",
+                      'imagenet_archives': listed_names(module_constant('src/data/imagenet.py', 'ARCHIVE_META')),
                       # The default of each setting of the SAM-like optimizers, e.g. sam_default_esam_beta.
                       **{f'sam_default_{name}': f'{value:g}' for name, value in SAM_VARIANT_DEFAULTS.items()}}
 
@@ -348,6 +412,9 @@ def format_default(value) -> str:
         return text if any(char in text for char in '.en') else f'{text}.0'
     if isinstance(value, (list, tuple)):
         return ' '.join(format_default(item) for item in value)
+    if isinstance(value, pathlib.Path) and value.is_relative_to(REPO):
+        # A folder of the repository, relative to it: the absolute path would be the machine's that builds the docs.
+        return f'{value.relative_to(REPO).as_posix()}/'
     return str(value)
 
 
@@ -446,6 +513,7 @@ METHOD_OPTIONS = {'hamp': ['defender_hamp_'], 'ldl': ['defender_ldl_'], 'purifie
                   'optimizers': ['defender_optimizer', 'defender_lr', 'defender_weight_decay', 'defender_momentum',
                                  'defender_nesterov', 'defender_sam_rho', 'defender_asam_eta', 'defender_esam_',
                                  'defender_wsam_', 'defender_looksam_', 'defender_friendlysam_'],
+                  'datasets': ['dataset', 'synthetic_seed'],
                   'experiment': ['defender_data_split_perc', 'attacker_data_split_perc', 'n_auditing_samples',
                                  'audit_in_perc', 'n_calibration_samples', 'n_shadows', 'seed']}
 
@@ -463,6 +531,8 @@ API_SECTIONS = {
         'src.mia.attacks.base_mia.BaseMIA',
         'src.trainer.train_manager.TrainManager',
         'src.optimizers.utils.BaseOptimizerStateMixin',
+        'src.data.helpers.IndexedDataset',
+        'src.data.helpers.SubsampledDataset',
     ],
     'defenses': [
         'src.mia.defenses.vanilla.VanillaDefender',
@@ -503,6 +573,24 @@ API_SECTIONS = {
         'src.optimizers.friendly_sam.FriendlySAM',
         'src.optimizers.schedulers.warmup.GradualWarmupScheduler',
         'src.optimizers.schedulers.cosine_annealing.CosineAnnealingWarmupRestarts',
+    ],
+    'datasets': [
+        'src.data.purchase.Purchase',
+        'src.data.texas.Texas',
+        'src.data.news.News',
+        'src.data.cinic.Cinic10',
+        'src.data.gtsrb.GTSRB',
+        'src.data.tinyimagenet.TinyImageNet',
+        'src.data.imagenet.ImageNet',
+        'src.data.imagenet1k.ImageNet1K',
+        'src.data.synthetic.Synthetic',
+        'src.data.subclass_synthetic.SubclassSynthetic',
+        'src.data.helpers.MergedDataset',
+        'src.data.helpers.ConstantLabelDataset',
+        'src.data.helpers.TargetOverrideDataset',
+        'src.data.helpers.AugmentWrappedDataset',
+        'src.data.helpers.MultiDatasets',
+        'src.data.helpers.DatasetSplitter',
     ],
     'experiment': [
         'src.mia.helpers.auditing_data_manager.AuditingDatasetManager',
@@ -568,3 +656,12 @@ def api_pages():
 
 
 api_pages()
+
+
+# The folder options default to absolute paths of the machine that builds the docs. The command-line page, which
+# sphinx-argparse builds from build_parser during the build, shows them relative to the repository instead.
+import src.utils.settings as settings_module  # noqa: E402
+for name in dir(settings_module):
+    value = getattr(settings_module, name)
+    if name.startswith('DEFAULT_') and isinstance(value, pathlib.Path) and value.is_relative_to(REPO):
+        setattr(settings_module, name, value.relative_to(REPO))
