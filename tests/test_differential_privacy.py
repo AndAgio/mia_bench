@@ -126,6 +126,15 @@ class DPTrainingTest(unittest.TestCase):
             for restored, kept in zip(resumed.sat_direction, manager.sat_direction):
                 torch.testing.assert_close(restored, kept)
 
+    def test_adam_and_adamw_train_privately(self):
+        # adamw, the training default of the tabular datasets but Purchase, leaves the per-sample losses that Opacus
+        # refuses unless the defense averages them.
+        for optimizer in ('adam', 'adamw'):
+            with self.subTest(optimizer=optimizer), tempfile.TemporaryDirectory() as folder:
+                manager = make_manager(Path(folder), optimizer=optimizer)
+                manager.train(return_best_model=True)
+                self.assertGreater(manager.epsilon, 0)
+
     def test_every_mode_trains_logs_the_loss_and_spends_epsilon(self):
         for mode in ('ghost', 'hooks', 'functorch'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:

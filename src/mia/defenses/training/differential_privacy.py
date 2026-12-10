@@ -192,15 +192,17 @@ class DifferentialPrivacyTrainManager(TrainManager):
         """Create the optimizer as TrainManager does, with SAM's base SGD alone for DP-SAT. Refuse the other SAM-like
         optimizers and the adaptive SAM, which have no private version here."""
         super().setup_optimizer(opt_cfg=opt_cfg)
+        # Opacus takes the loss averaged over the batch, whatever the optimizer: sgd and adam set it so, but adamw
+        # leaves the per-sample losses, which Opacus refuses.
+        self.criterion.reduction = 'mean'
         if type(self.optimizer) is SAM and not self.optimizer.defaults['adaptive']:
             self.sat_rho = sam_setting(opt_cfg, 'sam_rho', DP_SAT_PAPER_RHO)
             # Opacus privatizes the base SGD, and train_step and restore_weights do the perturbation.
             self.optimizer = self.optimizer.base_optimizer
-            self.criterion.reduction = 'mean'
             self.logger.print_it(f'DP-SAT: SAM runs as DP-SAT, with rho = {self.sat_rho:g}.')
         elif type(self.optimizer) in [SAM, ESAM, WSAM, LookSAM, FriendlySAM]:
             raise ValueError(f"The dp defense runs SAM as DP-SAT, and has no private version of "
-                             f"{opt_cfg.name}: choose sgd, adam or sam.")
+                             f"{opt_cfg.name}: choose sgd, adam, adamw or sam.")
 
     def check_and_set_dp(self, dp_config: DPDefenseConfigs):
         """Make the model, optimizer and training loader private with Opacus, and keep the privacy engine."""
