@@ -317,7 +317,7 @@ from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTI
                                  OSLO_PAPER_VALIDATION_COPIES, OSLO_PAPER_REPLACEMENT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
-                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT, DEFAULT_SHADOW_DATASETS_FOLDER,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT,
                                  SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO, SYNTHETIC_TRAIN_SHARE)
 
 
@@ -411,8 +411,6 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'defender_test_share': f'{PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT:.0%}',
                       'n_auditing_samples': f"{cli_default('n_auditing_samples'):,}",
                       'audit_in_share': f"{cli_default('audit_in_perc'):.0%}",
-                      # Inline code, which a substitution cannot enter.
-                      'shadow_datasets_folder': f'`{DEFAULT_SHADOW_DATASETS_FOLDER.name}/`',
                       'dp_sat_rho': f'{DP_SAT_PAPER_RHO:g}',
                       'synthetic_train_share': f'{SYNTHETIC_TRAIN_SHARE:.0%}',
                       'tabular_mlp_layers': tabular_mlp_layers(),
@@ -531,12 +529,17 @@ def quantile_parameters():
 write_generated('quantile_parameters.md', quantile_parameters())
 
 
+def option_matches(dest: str, prefix: str) -> bool:
+    # A prefix ending with '$' is a whole option name: 'resume$' takes --resume but not --resume_ckpts_folder.
+    return dest == prefix[:-1] if prefix.endswith('$') else dest.startswith(prefix)
+
+
 def option_table(prefixes: list) -> str:
     from src.utils.settings import build_parser
     actions = [action for action in build_parser()._actions
-               if action.option_strings and action.dest.startswith(tuple(prefixes))]
+               if action.option_strings and any(option_matches(action.dest, prefix) for prefix in prefixes)]
     for prefix in prefixes:
-        assert any(action.dest.startswith(prefix) for action in actions), f'no option name starts with {prefix}'
+        assert any(option_matches(action.dest, prefix) for action in actions), f'no option name matches {prefix}'
     rows = []
     for action in actions:
         assert action.help, f'{action.option_strings[0]} has no help string'
@@ -574,7 +577,8 @@ METHOD_OPTIONS = {'hamp': ['defender_hamp_'], 'ldl': ['defender_ldl_'], 'purifie
                                  'defender_wsam_', 'defender_looksam_', 'defender_friendlysam_'],
                   'datasets': ['dataset', 'synthetic_seed'],
                   'experiment': ['defender_data_split_perc', 'attacker_data_split_perc', 'n_auditing_samples',
-                                 'audit_in_perc', 'n_calibration_samples', 'n_shadows', 'seed']}
+                                 'audit_in_perc', 'n_calibration_samples', 'n_shadows', 'seed'],
+                  'reuse': ['out_folder$', 'retrain$', 'seed$']}
 
 for name, prefixes in METHOD_OPTIONS.items():
     write_generated(f'options_{name}.md', option_table(prefixes))
@@ -671,6 +675,11 @@ API_SECTIONS = {
         'src.models.mobilenetv2.MobileNetV2',
         'src.models.vit.model.ViT',
         'src.models.tabular_mlp.TabularMLP',
+    ],
+    'training': [
+        'src.trainer.checkpoints.CheckpointManager',
+        'src.trainer.stats_tracker.TrainStats',
+        'src.trainer.stats_tracker.EpochStats',
     ],
     'experiment': [
         'src.mia.helpers.auditing_data_manager.AuditingDatasetManager',

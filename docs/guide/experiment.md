@@ -51,8 +51,8 @@ Where the auditing samples go depends on the attack's mode:
 The calibration samples go where the auditing samples go, so that they are scored as the auditing non-members are.
 The samples that an attack draws outside a shadow dataset, and population samples, are never calibration samples.
 
-The shadow datasets are drawn with the seed, and stored as lists of sample indices in {{shadow_datasets_folder}}
-under the attacker's hash: runs with the same attacker settings reuse them.
+The shadow datasets are drawn with the seed, and stored as lists of sample indices in the attacker's folder (see
+[Reusing trained models](reuse.md)): runs with the same attacker settings reuse them.
 
 ## Samples keep their original index
 
@@ -72,8 +72,8 @@ which loses them.
 4. The decision rules turn the scores into membership decisions, and the results are written: the metrics of each
    decision rule and attack setting, and the prediction for each auditing sample.
 
-Each trained model is checkpointed. With `--resume`, training starts from the last checkpoint of a run with the same
-settings, so that a model trained before is not trained again; without it, the model is trained from scratch.
+Each trained model is stored, and a later run with the same settings loads it instead of training it again (see
+[Reusing trained models](reuse.md)).
 
 ## Parameters
 
