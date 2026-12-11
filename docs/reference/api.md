@@ -9,6 +9,7 @@ experiment's samples and results.
 | [Defenses](api/defenses.md) | One class per defense. |
 | [Attacks](api/attacks.md) | One class per attack. |
 | [Datasets](api/datasets.md) | The datasets, and the wrappers that keep their samples' original indices. |
+| [Models](api/models.md) | The architectures. |
 | [Optimizers](api/optimizers.md) | The sharpness-aware optimizers and the learning rate schedulers. |
 | [Experiment](api/experiment.md) | The auditing, calibration and shadow samples, the shadow models, and the results. |
 
@@ -19,6 +20,7 @@ api/extending
 api/defenses
 api/attacks
 api/datasets
+api/models
 api/optimizers
 api/experiment
 ```

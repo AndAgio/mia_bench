@@ -236,6 +236,63 @@ def synthetic_settings_table():
 
 write_generated('synthetic_settings.md', synthetic_settings_table())
 
+# The architectures of --defender_model and --attacker_model: the network each name builds, and its paper.
+ARCHITECTURE_NAMES = {
+    'resnet': ('ResNet-{}', 'He et al., CVPR 2016'),
+    'wideresnet': ('WideResNet-{}', 'Zagoruyko and Komodakis, BMVC 2016'),
+    'vgg': ('VGG-{}', 'Simonyan and Zisserman, ICLR 2015'),
+    'mobile_small': ('MobileNetV3, small', 'Howard et al., ICCV 2019'),
+    'mobile_large': ('MobileNetV3, large', 'Howard et al., ICCV 2019'),
+    'inception_v3': ('InceptionV3', 'Szegedy et al., CVPR 2016'),
+    'densenet121': ('DenseNet-121', 'Huang et al., CVPR 2017'),
+    'resnext50': ('ResNeXt-50 32x4d', 'Xie et al., CVPR 2017'),
+    'shufflenet_v2': ('ShuffleNetV2 1.0x', 'Ma et al., ECCV 2018'),
+    'preact_resnet18': ('PreActResNet-18', 'He et al., ECCV 2016'),
+    'efficientnet_b0': ('EfficientNet-B0', 'Tan and Le, ICML 2019'),
+    'regnety_400mf': ('RegNetY-400MF', 'Radosavovic et al., CVPR 2020'),
+    'convnext_tiny': ('ConvNeXt-Tiny', 'Liu et al., CVPR 2022'),
+    'mobilenet_v2': ('MobileNetV2', 'Sandler et al., CVPR 2018'),
+    'vit': ('ViT-B/16 with ImageNet weights', 'Dosovitskiy et al., ICLR 2021'),
+}
+# The CIFAR WideResNets take 224x224 images with ImageNet first layers that no paper defines.
+CIFAR_WIDERESNETS = ['wideresnet_16_8', 'wideresnet_28_2', 'wideresnet_28_10']
+
+
+def source_literal(path, name):
+    """Return a literal assigned at the top of a module, read from its source: the docs need no torchvision."""
+    node = next(node for node in ast.parse((REPO / path).read_text()).body if isinstance(node, ast.Assign)
+                and any(getattr(target, 'id', None) == name for target in node.targets))
+    return ast.literal_eval(node.value)
+
+
+def architectures_table():
+    """Return the table of the image architectures, from ARCHITECTURES, with the network, its paper and its inputs."""
+    small = source_literal('src/models/stems.py', 'SMALL_IMAGE_SIZE')
+    rows = []
+    for name in source_literal('src/models/__init__.py', 'ARCHITECTURES'):
+        family = next(key for key in ARCHITECTURE_NAMES if name == key or name.startswith(key))
+        label, paper = ARCHITECTURE_NAMES[family]
+        if family != name:
+            label = label.format('-'.join(name[len(family):].strip('_').split('_')))
+        inputs = f'Up to {small} pixels a side, and 224×224'
+        if name in CIFAR_WIDERESNETS:
+            inputs += ' (with ImageNet first layers, see below)'
+        rows.append(f'| `{name}` | {label} ({paper}) | {inputs} |')
+    return '\n'.join(['| `--defender_model` | Network | Images |', '|---|---|---|', *rows, ''])
+
+
+write_generated('architectures.md', architectures_table())
+
+
+def tabular_mlp_layers():
+    """Return the hidden layers of the tabular MLP as prose: the widths get_model passes, and the dropout's default."""
+    call = next(node for node in ast.walk(ast.parse((REPO / 'src/models/__init__.py').read_text()))
+                if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'TabularMLP')
+    hidden_dims = next(keyword.value for keyword in call.keywords if keyword.arg == 'hidden_dims')
+    widths = [f'{width:,}' for width in ast.literal_eval(hidden_dims)]
+    dropout = keyword_default('src/models/tabular_mlp.py', '__init__', 'dropout_rate')
+    return f"{', '.join(widths[:-1])} and {widths[-1]} units, with dropout {dropout:g}"
+
 
 def keyword_default(path, function, argument):
     """Return the default of a function's keyword argument, read from its module's source."""
@@ -358,6 +415,8 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'shadow_datasets_folder': f'`{DEFAULT_SHADOW_DATASETS_FOLDER.name}/`',
                       'dp_sat_rho': f'{DP_SAT_PAPER_RHO:g}',
                       'synthetic_train_share': f'{SYNTHETIC_TRAIN_SHARE:.0%}',
+                      'tabular_mlp_layers': tabular_mlp_layers(),
+                      'small_image_size': f"{module_constant('src/models/stems.py', 'SMALL_IMAGE_SIZE')}",
                       'default_dataset': DATASET_NAMES[cli_default('dataset')],
                       # Inline code, which a substitution cannot enter.
                       'datasets_folder': f"`{cli_default('datasets_folder').name}/`",
@@ -591,6 +650,27 @@ API_SECTIONS = {
         'src.data.helpers.AugmentWrappedDataset',
         'src.data.helpers.MultiDatasets',
         'src.data.helpers.DatasetSplitter',
+    ],
+    'models': [
+        'src.models.resnet.ResNet',
+        'src.models.wideresnet.WideResNet_32x32',
+        'src.models.wideresnet.WideResNetBottleneck',
+        'src.models.vgg.VGG_32x32',
+        'src.models.vgg.VGG_224x224',
+        'src.models.mobilenetv3.MobileNetV3_32x32',
+        'src.models.mobilenetv3.MobileNetV3_224x224',
+        'src.models.inceptionv3.InceptionV3_32x32',
+        'src.models.inceptionv3.InceptionV3_224x224',
+        'src.models.densenet.DenseNet121',
+        'src.models.resnext.ResNeXt50',
+        'src.models.shufflenetv2.ShuffleNetV2',
+        'src.models.preact_resnet.PreActResNet18',
+        'src.models.efficientnet.EfficientNetB0',
+        'src.models.regnet.RegNetY400MF',
+        'src.models.convnext.ConvNeXtTiny',
+        'src.models.mobilenetv2.MobileNetV2',
+        'src.models.vit.model.ViT',
+        'src.models.tabular_mlp.TabularMLP',
     ],
     'experiment': [
         'src.mia.helpers.auditing_data_manager.AuditingDatasetManager',
