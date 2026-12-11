@@ -82,7 +82,7 @@ def main():
         root = Path(folder)
         configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=args.optimizer, lr=0.01),
                                scheduler_config=SchedulerConfigs(name='const', epochs=1),
-                               batch_size=16, device=args.device, seed=17, resume=False,
+                               batch_size=16, device=args.device, seed=17,
                                ckpts_folder=root / 'ckpts', resume_ckpts_folder=root / 'resume')
         manager = MmdTrainManager(configs, name='mmd_smoke', logger=QuietLogger(),
                                   mmd_configs=MmdDefenseConfigs(use_mixup=args.mixup))

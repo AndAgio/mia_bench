@@ -53,7 +53,7 @@ class NoiseRobustnessMIA(BaseMIA):
                                                     auditing_dataset=self.audit_manager,
                                                     calibration_dataset=self.calibration_manager,
                                                     shadow_configs=self.shadow_configs,
-                                                    attacker_hash=self.attacker_hash)
+                                                    cache_folder=self.attacker_folder)
         self.logger.print_it('Noise Robustness MIA attacker: definition of noise robustness model...')
         self.shadow_manager.build_shadow_models(n_models=1,
                                                 model_configs=self.model_configs)

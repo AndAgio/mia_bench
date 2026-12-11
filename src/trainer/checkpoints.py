@@ -1,5 +1,4 @@
-
-# utils/checkpoint_manager_ddp.py
+"""The checkpoints of a training: last.pth and best.pth in its folder, saved and restored by CheckpointManager."""
 from __future__ import annotations
 import os
 import re
@@ -17,6 +16,7 @@ import copy
 
 @dataclass
 class BestRecord:
+    """The best value of a tracked metric, and the epoch, stage and mode it was found with."""
     epoch: int
     value: float
     stage: str
@@ -25,17 +25,11 @@ class BestRecord:
 
 
 class CheckpointManager:
-    """
-    DDP-safe Checkpoint manager with epoch-indexed files, TrainStats integration, RNG persistence.
+    """Saves and restores the checkpoints of one training in its folder: last.pth after every epoch and best.pth at
+    the best epoch, each with the model, optimizer and scheduler states, the training stats and the random
+    generators' states.
 
-    --- differences vs your original ---
-    - Atomic writes: save to tmp file and os.replace(...) to avoid partial files.
-    - DDP barriers: synchronize ranks before/after save and during resume.
-    - Unwrap model under DDP (model.module) for clean state_dict.
-    - Key prefix reconciliation when loading ("module." vs non-DDP keys).
-    - Broadcast chosen resume checkpoint path from save_on_rank to all ranks.
-
-    API is unchanged.
+    Writes are atomic (a temporary file, then a rename), and under DDP only rank 0 writes while the others wait.
     """
 
     CKPT_REGEX = re.compile(r"^epoch_(\d+)\.pth$")
@@ -49,6 +43,7 @@ class CheckpointManager:
         scheduler: Optional[Any] = None,
         logger: Optional[Any] = None,
     ):
+        """Keep the model, optimizer and scheduler to save and restore, in checkpoint_dir."""
         self.model = model
         self.optimizer = optimizer
         self.scheduler = scheduler
@@ -62,6 +57,7 @@ class CheckpointManager:
 
     # ---------------------- helpers: DDP & RNG ----------------------
     def _barrier(self) -> None:
+        """Wait for every DDP rank; nothing outside DDP."""
         if self._ddp_active:
             import torch.distributed as dist
             dist.barrier()
@@ -78,6 +74,7 @@ class CheckpointManager:
 
     @staticmethod
     def _capture_rng_state() -> Dict[str, Any]:
+        """Return the states of the random generators: Python's, NumPy's, torch's on CPU, CUDA and MPS."""
         state: Dict[str, Any] = {
             "python": random.getstate(),
             "torch_cpu": torch.get_rng_state(),  # CPU default generator
@@ -96,6 +93,7 @@ class CheckpointManager:
 
     @staticmethod
     def _restore_rng_state(state: Dict[str, Any]) -> None:
+        """Restore the random generators' states saved by _capture_rng_state."""
         if "python" in state and state["python"] is not None:
             random.setstate(state["python"])
         if np is not None and "numpy" in state and state["numpy"] is not None:
@@ -119,6 +117,7 @@ class CheckpointManager:
 
     # ---------------------- atomic save ----------------------
     def _atomic_save(self, obj: Any, path: Path) -> None:
+        """Save obj to path through a temporary file, so that an interrupted save leaves no partial file."""
         tmp = path.with_suffix(path.suffix + ".tmp")
         path.parent.mkdir(parents=True, exist_ok=True)
         torch.save(obj, tmp)
@@ -156,6 +155,9 @@ class CheckpointManager:
         train_stats: TrainStats,
         extra: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        """Return the checkpoint of an epoch: the model, optimizer and scheduler states, the training stats, the random
+        generators' states and the extra state of the training.
+        """
         ckpt: Dict[str, Any] = {
             "epoch": int(epoch),
             "model_state": self._unwrap_model().state_dict(),
@@ -173,6 +175,7 @@ class CheckpointManager:
             name: str,
             ckpt: Dict[str, Any],
             ):
+        """Save a checkpoint under name in the folder, from rank 0 only."""
         self._barrier()
         ckpt_path = self.checkpoint_dir/name
         if self._is_master():
@@ -182,18 +185,21 @@ class CheckpointManager:
 
     # ---------------------- load/apply ----------------------
     def load(self, path: Path) -> Dict[str, Any]:
+        """Load the checkpoint at path, on CPU."""
         ckpt = torch.load(path, weights_only=False, map_location=self.map_location)
         if self.logger:
             self.logger.print_it(f"[CheckpointManager] Loaded checkpoint: {path}")
         return ckpt
 
     def apply_checkpoint(self, ckpt: Dict[str, Any]) -> None:
+        """Load the model, optimizer and scheduler states of a checkpoint."""
         self._load_model_state(ckpt["model_state"], strict=False)
         self.optimizer.load_state_dict(ckpt["optimizer_state"])
         if self.scheduler is not None and "scheduler_state" in ckpt:
             self.scheduler.load_state_dict(ckpt["scheduler_state"])
 
     def restore_rng(self, ckpt: Dict[str, Any]) -> None:
+        """Restore the random generators' states of a checkpoint, if it has them."""
         rng = ckpt.get("rng")
         if rng is not None:
             self._restore_rng_state(rng)
@@ -202,32 +208,32 @@ class CheckpointManager:
 
     # ---------------------- latest-epoch discovery ----------------------
     def latest_epoch_checkpoint(self) -> Optional[Tuple[int, Path]]:
-        items: List[Tuple[int, Path]] = []
+        """Return the epoch and path of the latest checkpoint in the folder: last.pth, or else the epoch_N.pth of the
+        highest N; None if there is none."""
         if not self.checkpoint_dir.exists():
             return None
         latest_ckpt = self.checkpoint_dir/'last.pth'
         if latest_ckpt.exists():
-            epoch = torch.load(latest_ckpt, weights_only=False)["epoch"]
-            self.logger.print_it(f"[CheckpointManager] Found 'last.pth' checkpoint for epoch {epoch}, loading it...")
+            epoch = torch.load(latest_ckpt, weights_only=False, map_location=self.map_location)["epoch"]
             return (epoch, latest_ckpt)
-        self.logger.print_it("[CheckpointManager] No 'last.pth' checkpoint found, trying to look for epochs_N.pth files...")
+        items: List[Tuple[int, Path]] = []
         for p in self.checkpoint_dir.iterdir():
-            if p.is_file():
-                m = self.CKPT_REGEX.match(p.name)
-                if m:
-                    try:
-                        ep = int(m.group(1))
-                        items.append((ep, p))
-                    except Exception:
-                        continue
+            m = self.CKPT_REGEX.match(p.name)
+            if p.is_file() and m:
+                items.append((int(m.group(1)), p))
         items.sort(key=lambda t: t[0])  # ascending by epoch
-        if len(items) > 0:
-            self.logger.print_it(f"[CheckpointManager] Found checkpoint at epoch {items[-1][0]} in file {items[-1][1]}, loading it...")
-            items[-1]
-        else:
-            self.logger.print_it('[CheckpointManager] No epochs_N.pth checkpoint files found. Loading nothing. Make sure that a checkpoint is available...')
-            return None
-        
+        return items[-1] if items else None
+
+    def clear(self) -> None:
+        """Delete the folder's checkpoints, before a training from scratch, so that none of an older training is
+        left to be mistaken for the new one's."""
+        self._barrier()
+        if self._is_master():
+            for p in self.checkpoint_dir.iterdir():
+                if p.is_file() and (p.name in ('last.pth', 'best.pth') or self.CKPT_REGEX.match(p.name)
+                                    or p.name.endswith('.pth.tmp')):
+                    p.unlink()
+        self._barrier()
 
     # ---------------------- broadcast helpers ----------------------
     def _broadcast_path_from_master(self, chosen_path: Optional[Path]) -> Optional[Path]:
@@ -286,6 +292,7 @@ class CheckpointManager:
         return ckpt
 
     def load_best_model(self) -> torch.nn.Module:
+        """Return a copy of the model at its best epoch (best.pth), and leave the model at its last epoch (last.pth)."""
         ckpt_path = self.checkpoint_dir/'best.pth'
         ckpt = torch.load(ckpt_path, weights_only=False, map_location=self.map_location)
         self._load_model_state(state_dict=ckpt.get("model_state"))

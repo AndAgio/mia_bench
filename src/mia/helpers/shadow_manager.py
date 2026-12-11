@@ -1,6 +1,7 @@
 """The shadow models of an attack and the shadow datasets they train on, paired by id."""
 import dataclasses
-from typing import List
+import os
+from typing import List, Optional, Union
 
 import torch
 from src.trainer.train_manager import TrainManager
@@ -50,8 +51,11 @@ class ShadowManager(Loggable):
         self.shadow_data = shadow_data
         self.shadow_models = shadow_models
 
-    def sample_shadow_datasets(self, attacker_data_distribution: MultiDatasets, auditing_dataset: AuditingDatasetManager, shadow_configs: ShadowDataConfigs, attacker_hash: str, calibration_dataset: CalibrationDatasetManager = None):
-        """Sample the shadow datasets from the attacker's data, or load those cached for attacker_hash (see
+    def sample_shadow_datasets(self, attacker_data_distribution: MultiDatasets,
+                               auditing_dataset: AuditingDatasetManager, shadow_configs: ShadowDataConfigs,
+                               cache_folder: Optional[Union[str, os.PathLike]] = None,
+                               calibration_dataset: CalibrationDatasetManager = None):
+        """Sample the shadow datasets from the attacker's data, or load those stored in cache_folder (see
         ShadowDatasetsManager).
         """
         if self.shadow_models is not None:
@@ -59,7 +63,7 @@ class ShadowManager(Loggable):
         self.shadow_data = ShadowDatasetsManager(attacker_data_distribution=attacker_data_distribution,
                                                 auditing_dataset=auditing_dataset,
                                                 shadow_configs=shadow_configs,
-                                                attacker_hash=attacker_hash,
+                                                cache_folder=cache_folder,
                                                 calibration_dataset=calibration_dataset,
                                                 logger=self.logger)
 

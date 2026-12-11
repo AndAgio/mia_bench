@@ -1,5 +1,5 @@
-
-# utils/epoch_stats.py
+"""The statistics of a training: per-batch meters, per-epoch summaries of each stage, and the history with the best
+epoch."""
 import time
 from dataclasses import dataclass
 from typing import Dict, Callable, Union, Sequence, Optional, List, Any, Tuple
@@ -12,9 +12,11 @@ Number = Union[float, int]
 TensorOrSeq = Union[torch.Tensor, Sequence[torch.Tensor], Sequence[Number]]
 
 def _dist_ready() -> bool:
+    """Return whether a DDP process group is running."""
     return (dist is not None) and dist.is_available() and dist.is_initialized()
 
 def _collective_device() -> torch.device:
+    """Return the device of DDP's reductions: the current GPU with NCCL, else the CPU."""
     # NCCL requires CUDA; Gloo reductions use CPU, including on hosts with MPS.
     if _dist_ready() and dist.get_backend() == 'nccl':
         return torch.device('cuda', torch.cuda.current_device())
@@ -22,6 +24,7 @@ def _collective_device() -> torch.device:
 
 @dataclass
 class StageSummary:
+    """The averages of one stage of an epoch (train, val or test): its metrics, its time and its throughput."""
     stage: str
     metrics: Dict[str, float]
     stage_time_sec: Optional[float] = None
@@ -31,6 +34,7 @@ class StageSummary:
 
 @dataclass
 class EpochSummary:
+    """The summaries of an epoch's stages, and the epoch's time."""
     epoch: int
     stages: Dict[str, StageSummary]
     epoch_time_sec: Optional[float] = None
@@ -38,12 +42,14 @@ class EpochSummary:
 class AverageMeter:
     """Sample-weighted running average of a scalar."""
     def __init__(self, name: str):
+        """Start a named meter with no value."""
         self.name = name
         self.val: float = 0.0
         self.sum: float = 0.0
         self.count: int = 0
 
     def update(self, val: Number, n: int = 1):
+        """Add a value, weighted by n."""
         v = float(val)
         self.val = v
         self.sum += v * n
@@ -51,9 +57,11 @@ class AverageMeter:
 
     @property
     def avg(self) -> float:
+        """Return the running average."""
         return self.sum / max(1, self.count)
 
 def _to_float_scalar(x: Union[float, torch.Tensor]) -> float:
+    """Return a number or a tensor as a float, the mean of a tensor with several elements."""
     if isinstance(x, torch.Tensor):
         if x.numel() == 1:
             return float(x.detach().cpu().item())
@@ -61,12 +69,8 @@ def _to_float_scalar(x: Union[float, torch.Tensor]) -> float:
     return float(x)
 
 class _StageStats:
-    """
-    Per-stage meters + timing with optional DDP reduction.
-
-    DDP hooks:
-        - ddp_reduce_meters(): globally reduce sum & count across ranks (true global averages).
-        - ddp_reduce_timing(op='max'|'mean'): consolidate stage_time_sec & timing meters.
+    """The meters and timing of one stage of an epoch. Under DDP, ddp_reduce_meters averages the meters over the
+    ranks, and ddp_reduce_timing takes the slowest rank's time (op 'max') or their mean.
     """
     def __init__(
         self,
@@ -75,6 +79,7 @@ class _StageStats:
         sync_cuda: bool = False,
         sync_mps: bool = False,
     ):
+        """Start the meters of a stage, with its metric functions, and whether to synchronize the GPU before timing."""
         self.stage = stage
         self.base_metrics = dict(base_metrics)
         self.meters: Dict[str, AverageMeter] = {}
@@ -90,19 +95,23 @@ class _StageStats:
 
     # ---- timing ----
     def start(self) -> None:
+        """Start timing the stage."""
         self._stage_t0 = time.perf_counter()
         self._stage_time_sec = None
 
     def end(self) -> float:
+        """Stop timing the stage and return its time in seconds."""
         if self._stage_t0 is None:
             return 0.0
         self._stage_time_sec = time.perf_counter() - self._stage_t0
         return self._stage_time_sec
 
     def batch_start(self) -> None:
+        """Start timing a batch."""
         self._batch_t0 = time.perf_counter()
 
     def batch_end(self, batch_size: Optional[int] = None) -> float:
+        """Stop timing a batch, record its time and samples per second, and return its time."""
         # Optional device synchronization for accurate timing
         if self.sync_cuda and torch.cuda.is_available():
             torch.cuda.synchronize()
@@ -128,6 +137,7 @@ class _StageStats:
         return duration
 
     def batch_log_dict(self) -> Dict[str, float]:
+        """Return the last batch's index, time and throughput, with their averages, for the log."""
         bt = self.meters["batch_time_sec"]
         sp = self.meters["samples_per_sec"]
         return {
@@ -141,9 +151,11 @@ class _StageStats:
 
     # ---- metrics ----
     def add_metric(self, name: str, fn: Callable[[TensorOrSeq, TensorOrSeq], Union[float, torch.Tensor]]) -> None:
+        """Add a metric function to the stage."""
         self.base_metrics[name] = fn
 
     def update(self, preds: TensorOrSeq, targets: TensorOrSeq, metrics: Optional[Dict[str, Callable]] = None, extras: Dict[str, Any] = None,) -> None:
+        """Compute the metrics on a batch's predictions and add them to the meters; a metric that fails is skipped."""
         metric_fns = metrics if metrics is not None else self.base_metrics
         if not metric_fns:
             return
@@ -163,9 +175,11 @@ class _StageStats:
                 self.meters[name].update(val, n=1)
 
     def current_avgs(self) -> Dict[str, float]:
+        """Return each meter's running average."""
         return {name: meter.avg for name, meter in self.meters.items()}
 
     def current_vals(self) -> Dict[str, float]:
+        """Return each meter's last value."""
         return {name: meter.val for name, meter in self.meters.items()}
 
     # ---- DDP reductions ----
@@ -203,6 +217,7 @@ class _StageStats:
         self._stage_time_sec = float(t.item())
 
     def finalize(self) -> StageSummary:
+        """Return the stage's summary: its metrics' averages, its time and its throughput."""
         if self._stage_time_sec is None:
             self.end()
         metrics_avgs = {
@@ -222,6 +237,7 @@ class _StageStats:
         )
 
     def reset(self) -> None:
+        """Empty the meters and the timers."""
         for m in self.meters.values():
             m.val = 0.0
             m.sum = 0.0
@@ -234,50 +250,42 @@ class _StageStats:
 
 
 class EpochStats:
-    """
-    Single object to track an epoch with multiple stages ("train", "val", "test"),
-    now with **DDP hooks** for metric and timing consolidation.
+    """Tracks one epoch and its stages (train, val, test): per-batch metrics and timing, and a summary per stage.
 
-    DDP hooks:
-        - ddp_reduce_current_stage(): reduce active stage meters
-        - ddp_reduce_all_stages(): reduce meters for all started stages
-        - ddp_consolidate_epoch_time(op='max'|'mean'): consolidate epoch_time_sec across ranks
-
-    Typical DDP usage per stage:
-        es.stage_begin("train", metrics=..., sync_cuda=True)
-        for batch:
-            es.batch_start(); ...; es.update(...); es.batch_end(...)
-        es.ddp_reduce_current_stage()       # <-- before stage_end
-        es.stage_end()
-
-    Or consolidate all stages at once before finalize:
-        es.ddp_reduce_all_stages()
-        summary = es.finalize_epoch(epoch)
+    A stage starts with stage_begin and ends with stage_end; finalize_epoch returns the epoch's summary. Under DDP,
+    ddp_reduce_current_stage or ddp_reduce_all_stages average the meters over the ranks and take the slowest rank's
+    times, and ddp_consolidate_epoch_time does the same for the epoch's time.
     """
     def __init__(self):
+        """Start an epoch with no stage."""
         self._epoch_t0: Optional[float] = None
         self._epoch_time_sec: Optional[float] = None
         self._stages: Dict[str, _StageStats] = {}
         self._current_stage: Optional[str] = None
 
     def get_stage(self) -> str:
+        """Return the active stage, or None."""
         return self._current_stage
 
     # ---- epoch timing ----
     def epoch_start(self) -> None:
+        """Start timing the epoch."""
         self._epoch_t0 = time.perf_counter()
         self._epoch_time_sec = None
 
     def epoch_end(self) -> float:
+        """Stop timing the epoch and return its time in seconds."""
         if self._epoch_t0 is None:
             return 0.0
         self._epoch_time_sec = time.perf_counter() - self._epoch_t0
         return self._epoch_time_sec
     
     def get_epoch_time(self) -> float:
+        """Return the epoch's time, once it has ended."""
         return self._epoch_time_sec
     
     def get_current_running_time(self, op: str = "max") -> float:
+        """Return the time since the epoch started, the slowest rank's under DDP (op 'max') or their mean."""
         if not _dist_ready():
             return time.perf_counter() - self._epoch_t0
         dev = _collective_device()
@@ -314,6 +322,7 @@ class EpochStats:
         sync_cuda: bool = False,
         sync_mps: bool = False,
     ) -> None:
+        """Start a stage, with its metric functions, and make it the active one."""
         if stage not in self._stages:
             self._stages[stage] = _StageStats(stage, base_metrics=metrics or {}, sync_cuda=sync_cuda, sync_mps=sync_mps)
         else:
@@ -324,6 +333,7 @@ class EpochStats:
         self._stages[stage].start()
 
     def stage_end(self) -> StageSummary:
+        """End the active stage and return its summary."""
         if self._current_stage is None:
             raise RuntimeError("No active stage to end. Call stage_begin(...) first.")
         st = self._stages[self._current_stage]
@@ -332,14 +342,17 @@ class EpochStats:
         return summary
 
     def _require_active_stage(self) -> _StageStats:
+        """Return the active stage's stats; raise a RuntimeError if no stage is active."""
         if self._current_stage is None:
             raise RuntimeError("No active stage. Call stage_begin(...) before batch/metrics operations.")
         return self._stages[self._current_stage]
 
     def batch_start(self) -> None:
+        """Start timing a batch of the active stage."""
         self._require_active_stage().batch_start()
 
     def batch_end(self, batch_size: Optional[int] = None) -> float:
+        """Stop timing a batch of the active stage and return its time."""
         return self._require_active_stage().batch_end(batch_size=batch_size)
 
     def update(
@@ -349,19 +362,23 @@ class EpochStats:
         metrics: Optional[Dict[str, Callable[[TensorOrSeq, TensorOrSeq], Union[float, torch.Tensor]]]] = None,
         extras: Dict[str, Any] = None,
     ) -> None:
+        """Add a batch's metrics to the active stage."""
         self._require_active_stage().update(preds, targets, metrics=metrics, extras=extras)
 
     def batch_log_dict(self) -> Dict[str, float]:
+        """Return the active stage's last batch figures, for the log."""
         return self._require_active_stage().batch_log_dict()
 
     # ---- DDP hooks ----
     def ddp_reduce_current_stage(self) -> None:
+        """Average the active stage's meters over the DDP ranks, and take the slowest rank's time."""
         if self._current_stage is None:
             return
         self._stages[self._current_stage].ddp_reduce_meters()
         self._stages[self._current_stage].ddp_reduce_timing(op="max")
 
     def ddp_reduce_all_stages(self) -> None:
+        """Average every stage's meters over the DDP ranks, and take the slowest rank's times."""
         if not _dist_ready():
             return
         for st in self._stages.values():
@@ -370,6 +387,7 @@ class EpochStats:
 
     # ---- finalize ----
     def finalize_epoch(self, epoch: int) -> EpochSummary:
+        """End the epoch, return its summary and reset the stats for the next one."""
         if self._epoch_time_sec is None:
             self.epoch_end()
         if self._current_stage is not None:
@@ -382,6 +400,7 @@ class EpochStats:
         return summary
 
     def reset(self) -> None:
+        """Forget the stages and the timers."""
         self._epoch_t0 = None
         self._epoch_time_sec = None
         self._current_stage = None
@@ -390,26 +409,17 @@ class EpochStats:
         self._stages.clear()
 
     def elapsed_epoch_time(self) -> float:
+        """Return the time since the epoch started."""
         return time.perf_counter() - self._epoch_t0
 
 
 class TrainStats:
-    """
-    Across-epoch tracker with DDP-friendly usage:
-
-    Tracks
-    ------
-    - current_epoch: int
-    - total training time (pause/resume safe across runs)
-    - explicit history: Dict[int, EpochSummary]
-    - best_records: per-stage/per-metric best
-
-    DDP conveniences
-    ----------------
-    - is_rank0(), ddp_barrier()
-    - Pure-local storage; reduce metrics in EpochStats before add_epoch_summary for global stats.
+    """Tracks a whole training: each epoch's summary, the best epoch by a metric of a stage, and the training time,
+    which a checkpoint saves and restores (to_checkpoint_dict, load_from_checkpoint_dict). Under DDP, the metrics are
+    averaged over the ranks in EpochStats before an epoch is added.
     """
     def __init__(self, stage_to_track_best: str = 'train', metric_to_track_best: str = 'loss', best_record: float = np.inf, best_epoch: int = 0, mode_to_track_best: str = 'min') -> None:
+        """Start an empty history, tracking the best epoch by a metric of a stage, at its minimum or maximum."""
         self.current_epoch: int = 0
         self.history: Dict[int, EpochSummary] = {}
         assert stage_to_track_best in ("train", "val", "test"), f"stage to track best metric must be 'train', 'val' or 'test'"
@@ -425,9 +435,11 @@ class TrainStats:
 
     # ----- total timer -----
     def start_timer(self) -> None:
+        """Start (or restart, after resuming) the timer of the whole training."""
         self._timer_t0 = time.perf_counter()
 
     def update_timer(self) -> float:
+        """Add the time since the last update to the training time, and return it."""
         # If timer was never started, nothing to update
         if self._timer_t0 is None:
             return self._timer_sec
@@ -439,15 +451,18 @@ class TrainStats:
         return self._timer_sec
 
     def restore_timer(self, total_seconds: float) -> None:
+        """Set the training time, from a checkpoint."""
         self._timer_sec = float(total_seconds)
 
     def total_time(self) -> float:
+        """Return the training time, the interval in progress included."""
         # If timer is currently running, include the in-progress interval
         if self._timer_t0 is None:
             return self._timer_sec
         return self._timer_sec + (time.perf_counter() - self._timer_t0)
     
     def get_current_running_time(self, op: str = "max") -> float:
+        """Return the training time, the slowest rank's under DDP (op 'max') or their mean."""
         # Compute full total time including accumulated and current running interval
         if self._timer_t0 is None:
             total = float(self._timer_sec)
@@ -467,34 +482,42 @@ class TrainStats:
 
     # ----- history & best -----
     def add_epoch_summary(self, summary: EpochSummary) -> None:
+        """Add an epoch's summary to the history."""
         self.history[summary.epoch] = summary
         self.current_epoch = summary.epoch
 
     def get_epoch_summary(self, epoch: int) -> Optional[EpochSummary]:
+        """Return an epoch's summary, or None."""
         return self.history.get(epoch)
 
     def last_epoch_summary(self) -> Optional[EpochSummary]:
+        """Return the last epoch's summary, or None."""
         if not self.history:
             return None
         last_epoch = max(self.history.keys())
         return self.history[last_epoch]
 
     def last_stage_summary(self, stage: str) -> Optional[StageSummary]:
+        """Return a stage's summary in the last epoch, or None."""
         last = self.last_epoch_summary()
         if last is None:
             return None
         return last.stages.get(stage)
     
     def get_best_score(self) -> float:
+        """Return the best value of the tracked metric."""
         return self.best_record
     
     def get_best_epoch(self) -> int:
+        """Return the best epoch, 0 if there is none yet."""
         return self.best_epoch
     
     def get_best(self) -> Tuple[int, float]:
+        """Return the best epoch and value of the tracked metric."""
         return self.best_epoch, self.best_record
     
     def update_best_if_better(self):
+        """Make the last epoch the best one if its tracked metric beats the best so far."""
         last = self.last_epoch_summary()
         last_epoch = last.epoch
         last_stage = last.stages.get(self.stage_to_track_best)
@@ -513,6 +536,7 @@ class TrainStats:
 
     # ----- serialization helpers -----
     def to_checkpoint_dict(self) -> Dict[str, Any]:
+        """Return the history, the best epoch and the training time as a dict of plain values, for a checkpoint."""
         flat_history: List[Dict[str, Any]] = []
         for ep, es in self.history.items():
             for stage_name, st in es.stages.items():
@@ -541,6 +565,7 @@ class TrainStats:
         }
 
     def load_from_checkpoint_dict(self, payload: Dict[str, Any]) -> None:
+        """Restore the history, the best epoch and the training time from a checkpoint's dict."""
         self.history.clear()
         # self.best_records = dict(payload.get("best_records", {}))
 

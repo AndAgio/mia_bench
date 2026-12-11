@@ -21,10 +21,10 @@ torch.manual_seed(0)
 SAMPLES = [(torch.randn(8), i % 3) for i in range(64)]
 
 
-def make_manager(folder: Path, epochs=2, optimizer='sgd', resume=False, optimizer_options=None, **dp_options):
+def make_manager(folder: Path, epochs=2, optimizer='sgd', optimizer_options=None, **dp_options):
     configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=optimizer, lr=0.1, **(optimizer_options or {})),
                            scheduler_config=SchedulerConfigs(name='const', epochs=epochs),
-                           batch_size=16, device='cpu', seed=0, resume=resume,
+                           batch_size=16, device='cpu', seed=0,
                            ckpts_folder=folder / 'ckpts', resume_ckpts_folder=folder / 'resume')
     torch.manual_seed(0)
     model = torch.nn.Sequential(torch.nn.Linear(8, 16), torch.nn.ReLU(), torch.nn.Linear(16, 3))
@@ -167,7 +167,7 @@ class DPTrainingTest(unittest.TestCase):
                         checkpoint = torch.load(path, weights_only=False)
                         del checkpoint['extra']['privacy_accountant']
                         torch.save(checkpoint, path)
-                    resumed = make_manager(split, epochs=3, resume=True)
+                    resumed = make_manager(split, epochs=3)
                     resumed.train()
                     self.assertAlmostEqual(resumed.epsilon, uninterrupted.epsilon, places=6)
 

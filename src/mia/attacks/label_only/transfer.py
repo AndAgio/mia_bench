@@ -41,7 +41,7 @@ class TransferMIA(BaseMIA):
                                                     auditing_dataset=self.audit_manager,
                                                     calibration_dataset=self.calibration_manager,
                                                     shadow_configs=self.shadow_configs,
-                                                    attacker_hash=self.attacker_hash)
+                                                    cache_folder=self.attacker_folder)
         self.logger.print_it('Transfer MIA attacker: definition of transfer model...')
         self.shadow_manager.build_shadow_models(n_models=1,
                                                 model_configs=self.model_configs)

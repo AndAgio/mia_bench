@@ -51,7 +51,7 @@ class QuantileMIA(BaseMIA):
                                                     auditing_dataset=self.audit_manager,
                                                     calibration_dataset=self.calibration_manager,
                                                     shadow_configs=self.shadow_configs,
-                                                    attacker_hash=self.attacker_hash)
+                                                    cache_folder=self.attacker_folder)
         self.logger.print_it('Quantile MIA attacker: definition of quantile model...')
         self.model_configs.num_classes = 2 if self.attack_configs.use_gaussian else self.quantile.shape[1]
         self.shadow_manager.build_shadow_models(n_models=1,

@@ -34,6 +34,9 @@ class BaseMIA(Loggable):
     # Whether each score is the attack's decision, 0 or 1. No threshold on such scores reaches a set false-positive
     # rate, so the calibrated rule keeps the attack's decisions, and needs no calibration samples for it.
     binary_scores = False
+    version = 1
+    """Version of the attack's code, part of its run keys. Raise it in the attack's class when a change alters the
+    models it trains or the scores it computes, so that no run reuses a model from before the change."""
 
     @staticmethod
     def reads_features(attacker_configs: AttackerConfigs) -> bool:
@@ -54,6 +57,8 @@ class BaseMIA(Loggable):
         self.attack_configs = attacker_configs.attack
         self.evaluation_configs = attacker_configs.evaluation
         self.attacker_hash = attacker_configs.hash
+        # The attacker's folder, where the shadow datasets are stored for the runs with the same run key.
+        self.attacker_folder = attacker_configs.folder
         self.seed = self.base_dataset_configs.seed
 
         self.defender_datasets = get_defender_datas(dataset=self.base_dataset_configs.name,

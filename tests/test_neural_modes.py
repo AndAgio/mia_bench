@@ -45,7 +45,7 @@ def build(mode, n_shadows, shadow_mode=None):
         attack.attack_configs = SimpleNamespace(mode=mode)
         attack.shadow_configs = SimpleNamespace(mode=shadow_mode or mode, n_shadow_datasets=n_shadows)
         for name in ('attacker_data_distribution', 'audit_manager', 'calibration_manager', 'attacker_hash',
-                     'model_configs'):
+                     'attacker_folder', 'model_configs'):
             setattr(attack, name, None)
     with patch.object(BaseMIA, '__init__', fake_init), patch('src.mia.attacks.black_box.neural.ShadowManager'):
         return NeuralMIA(defender_model=None, attacker_configs=None)

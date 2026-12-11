@@ -147,10 +147,10 @@ def pretrain(args, data: MultiDatasets) -> nn.Module:
     return model
 
 
-def make_manager(args, model, data, optimizer, variant, alpha, epochs, folder, resume=False) -> RelaxLossTrainManager:
+def make_manager(args, model, data, optimizer, variant, alpha, epochs, folder) -> RelaxLossTrainManager:
     configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=optimizer, lr=args.adam_lr if optimizer == 'adam' else args.lr),
                            scheduler_config=SchedulerConfigs(name='const', epochs=epochs),
-                           batch_size=args.batch_size, device=args.device, seed=args.seed, resume=resume,
+                           batch_size=args.batch_size, device=args.device, seed=args.seed,
                            ckpts_folder=folder / 'ckpts', resume_ckpts_folder=folder / 'resume_ckpts')
     manager = RelaxLossTrainManager(train_configs=configs, name='relax_loss_smoke', logger=args.logger,
                                     relax_alpha=alpha, **VARIANTS[variant])
@@ -361,8 +361,8 @@ def check_resume(args, data: MultiDatasets, optimizer: str, variant: str, folder
     errors = []
     half = max(args.epochs // 2, 1)
     try:
-        make_manager(args, build_model(args), data, optimizer, variant, args.alpha, half, folder, resume=True).train()
-        manager = make_manager(args, build_model(args), data, optimizer, variant, args.alpha, args.epochs, folder, resume=True)
+        make_manager(args, build_model(args), data, optimizer, variant, args.alpha, half, folder).train()
+        manager = make_manager(args, build_model(args), data, optimizer, variant, args.alpha, args.epochs, folder)
         calls = record_branches(manager)
         manager.train()
         epochs_run = sorted({call[0] for call in calls})

@@ -412,7 +412,6 @@ def common_run_args(profile: Profile, args: argparse.Namespace, out_dir: Path) -
         "--defender_purifier_reformer_lr", str(profile.learning_rate),
         "--defender_purifier_reformer_batch_size", auxiliary_batch_size,
         "--defender_ldl_n_queries", queries,
-        "--resume",
     ]
 
 
@@ -891,15 +890,7 @@ def worker_main(argv: Sequence[str]) -> int:
 
     # Patch the current central data importer in the isolated child only.
     import src.data as data_module
-    import src.mia.helpers.shadow_data_manager as shadow_data_module
     from src.data.helpers import SubsampledDataset
-
-    try:
-        out_index = run_args.index("--out_folder") + 1
-        smoke_shadow_dir = Path(run_args[out_index]) / "shadow_datas"
-    except (ValueError, IndexError):
-        smoke_shadow_dir = REPO_ROOT / "smoke_test_results" / "worker_shadow_datas"
-    shadow_data_module.DEFAULT_SHADOW_DATASETS_FOLDER = smoke_shadow_dir
 
     original_import = data_module.import_dataset_by_name
 

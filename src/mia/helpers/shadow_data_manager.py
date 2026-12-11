@@ -3,6 +3,7 @@ shadow model trains on.
 """
 import math
 import os
+from typing import Optional, Union
 import time
 import numpy as np
 import copy
@@ -12,7 +13,7 @@ from src.mia.helpers.auditing_data_manager import AuditingDatasetManager
 from src.mia.helpers.calibration_data_manager import CalibrationDatasetManager
 from src.utils.configs import ShadowDataConfigs
 from src.utils.log import Loggable, MyLogger
-from src.utils.variables import DEFAULT_SHADOW_DATASETS_FOLDER, PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS
+from src.utils.variables import PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS
 
 MAX_SHADOW_DATASETS = 100
 MAX_SAMPLES_PER_SHADOW_DATASET = 100000
@@ -26,13 +27,13 @@ class ShadowDatasetsManager(Loggable):
     Each holds a share PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS of the attacker's samples, calibration
     samples excluded, drawn with the seed. Offline, no auditing or calibration sample is in any of them;
     online, each is in exactly half of them, rounded down, in place of one of the attacker's samples. The
-    lists are cached in DEFAULT_SHADOW_DATASETS_FOLDER under the attacker hash.
+    lists are stored in cache_folder, the attacker's folder, when it is given.
     """
     def __init__(self,
                 attacker_data_distribution: MultiDatasets, 
                 auditing_dataset: AuditingDatasetManager,
                 shadow_configs: ShadowDataConfigs,
-                attacker_hash: str,
+                cache_folder: Optional[Union[str, os.PathLike]] = None,
                 calibration_dataset: CalibrationDatasetManager = None,
                 logger: MyLogger = None):
         """Sample the shadow datasets, or load them from the cache, and check where the auditing and calibration
@@ -78,7 +79,7 @@ class ShadowDatasetsManager(Loggable):
         self._population_rng = np.random.default_rng([self.seed, POPULATION_STREAM])
         self._outside_rng = np.random.default_rng([self.seed, OUTSIDE_STREAM])
 
-        self.attacker_hash = attacker_hash
+        self.cache_folder = cache_folder
 
         self.shadow_datasets_map = None
         start = time.time()
@@ -88,21 +89,20 @@ class ShadowDatasetsManager(Loggable):
         self.logger.print_it('Sampling of {} shadow datasets completed in {:.3f} seconds'.format(self.n_shadow_datasets, stop-start))
 
     def sample(self):
-        """Load the shadow datasets cached under the attacker hash, or sample and cache them."""
-        # use self.attacker_hash to store/retrieve shadow datasets maps.
-        shadow_data_dir = os.path.join(DEFAULT_SHADOW_DATASETS_FOLDER, self.attacker_hash)
-        shadow_datasets_path = os.path.join(shadow_data_dir, f"shadow_datasets_map.pt")
-        if os.path.exists(shadow_datasets_path):
-            self.logger.print_it(f"Loading previously stored shadow datasets map for attacker {self.attacker_hash}...")
+        """Load the shadow datasets stored in the cache folder, or sample them, and store them there if it is set."""
+        shadow_datasets_path = (None if self.cache_folder is None
+                                else os.path.join(self.cache_folder, "shadow_datasets_map.pt"))
+        if shadow_datasets_path is not None and os.path.exists(shadow_datasets_path):
+            self.logger.print_it(f"Loading the shadow datasets stored in {shadow_datasets_path}...")
             self.shadow_datasets_map = torch.load(shadow_datasets_path)
             self.logger.print_it(f"Shadow datasets map loaded successfully!")
             assert self.check_in_out_correctness(), f"Something went wrong with shadow dataset sampling!"
             self.logger.print_it(f"Shadow datasets are OK for {self.mode} mode!")
             return
-        else:
-            self.logger.print_it(f"No previously stored shadow datasets map found for attacker {self.attacker_hash}, sampling new shadow datasets map...")
-            self._sample()
-            os.makedirs(shadow_data_dir, exist_ok=True)
+        self.logger.print_it("Sampling the shadow datasets...")
+        self._sample()
+        if shadow_datasets_path is not None:
+            os.makedirs(self.cache_folder, exist_ok=True)
             torch.save(self.shadow_datasets_map, shadow_datasets_path)
             self.logger.print_it(f"Shadow datasets map sampled and stored successfully to {shadow_datasets_path}!")
 

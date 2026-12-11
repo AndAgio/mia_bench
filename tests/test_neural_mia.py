@@ -40,11 +40,10 @@ def neural_attack(mode):
     auditing = AuditingDatasetManager(DEFENDER, AuditingDataConfigs(n_auditing_samples=20, seed=3),
                                       logger=_SilentLogger())
     calibration = CalibrationDatasetManager(ATTACKER, n_samples=50, seed=3, logger=_SilentLogger())
-    with tempfile.TemporaryDirectory() as folder, \
-            patch.object(shadow_data_manager, 'DEFAULT_SHADOW_DATASETS_FOLDER', folder):
+    with tempfile.TemporaryDirectory() as folder:
         shadow_data = shadow_data_manager.ShadowDatasetsManager(
             ATTACKER, auditing, ShadowDataConfigs(n_shadow_datasets=N_SHADOWS, mode=mode, seed=3),
-            attacker_hash='neural', calibration_dataset=calibration, logger=_SilentLogger())
+            cache_folder=folder, calibration_dataset=calibration, logger=_SilentLogger())
     models = {index: torch.nn.Identity() for index in range(N_SHADOWS)}
     shadow_models = SimpleNamespace(get_all=lambda: models, get=lambda index: models[index],
                                     get_all_ids=lambda: list(models))

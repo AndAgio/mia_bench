@@ -1,5 +1,6 @@
 import hashlib
-from typing import List, Optional, Union
+from dataclasses import asdict
+from typing import Any, Dict, List, Optional, Union
 
 import torch
 from src.data import get_defender_datas
@@ -9,10 +10,38 @@ from src.utils.configs import TrainConfigs, DefenderConfigs
 from src.utils.log import Loggable, get_logger_from_configs
 
 
+# Name of vanilla's trained model, which the defenses that act only at inference train too, and share.
+VANILLA_DEFENDER_NAME = 'vanilla_defender'
+
+
 class BaseDefender(Loggable):
     """Base class of the defenses: loads the defender's data and model, trains it and applies the defense."""
     inference_only = False
     """Whether the defense acts only at inference. If so, the trained model and its internal features are undefended."""
+    version = 1
+    """Version of the defense's code, part of its run keys. Raise it in the defense's class when a change alters the
+    models it trains or how it answers queries, so that no run reuses a model from before the change."""
+
+    @classmethod
+    def trained_model_key_settings(cls, defense_configs) -> Dict[str, Any]:
+        """Return what the defense changes in the trained model, for the defender's run key: its name, version and
+        settings. A defense that acts only at inference trains vanilla's model, so it returns vanilla's, and shares
+        vanilla's trained model."""
+        if cls.inference_only or defense_configs.strategy == 'none':
+            return {'defense': 'none'}
+        return cls.defense_key_settings(defense_configs)
+
+    @classmethod
+    def defense_key_settings(cls, defense_configs) -> Dict[str, Any]:
+        """Return the defense's name, version and resolved settings, for the experiment's run key."""
+        return {'defense': defense_configs.strategy, 'version': cls.version, 'settings': asdict(defense_configs)}
+
+    @property
+    def trained_model_name(self) -> str:
+        """Return the name of the trained model's checkpoint folder: vanilla's for a defense that trains vanilla's
+        model, so that both find it."""
+        return VANILLA_DEFENDER_NAME if self.inference_only else self.name
+
     def __init__(self, defender_configs: DefenderConfigs):
         """Load the defender's datasets and build the untrained model from the configs."""
         self.name = 'base_defender'
@@ -41,7 +70,7 @@ class BaseDefender(Loggable):
     def train_model(self, train_configs: TrainConfigs, return_stats: bool = False):
         """Train the model on the train split and return the best checkpoint, with the stats if return_stats."""
         train_manager = TrainManager(train_configs=train_configs,
-                                    name=self.name,
+                                    name=self.trained_model_name,
                                     logger=self.logger)
         train_manager.initialize_train(dataset=self.dataset,
                                         model=self.untrained_model,

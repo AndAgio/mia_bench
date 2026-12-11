@@ -1,6 +1,8 @@
+"""TrainManager, which trains a model, checkpoints every epoch, and reuses or continues an earlier training
+(docs/guide/reuse.md)."""
 import os
 import copy
-from typing import Tuple, Union, Callable, Any
+from typing import Tuple, Union, Callable, Any, Optional
 import random
 import torch
 import torch.nn as nn
@@ -39,12 +41,19 @@ def sam_setting(opt_cfg: OptimizerConfigs, name: str, default: Any = None) -> An
 
 
 class TrainManager(Loggable):
-    """Train a model on train, validation and test splits, with checkpoints and resuming.
+    """Train a model on train, validation and test splits, with a checkpoint after every epoch.
 
-    Defenses subclass it and override setup_loss, train_step or train_epoch.
+    The checkpoints go to a folder of the run named after the training (name). A finished training found there is
+    reused, and an interrupted one continued (load_previous_training). Defenses subclass it and override setup_loss,
+    train_step or train_epoch.
     """
     # Maximum gradient norm before each step, from the configs' grad_clip in setup_training; None, no clipping.
     grad_clip = None
+    # Seconds of training, summed over the trainings of the process: their whole time, the epochs that earlier runs
+    # trained included (training_seconds), and the time this process spent (spent_seconds). run.py reports a stage's
+    # time as if it had trained every model from scratch.
+    training_seconds = 0.0
+    spent_seconds = 0.0
 
     def __init__(self, train_configs: TrainConfigs, name: str, logger: MyLogger = None):
         """Set up the checkpoint folders, the device (and DDP) and the random seed."""
@@ -455,17 +464,15 @@ class TrainManager(Loggable):
         # Stats
         self.reset_running_stats()
 
-        if self.train_configs.resume:
-            resume_ckpt = self.ckpts_manager.resume(latest=True)
-            if resume_ckpt is not None:
-                self.epoch = int(resume_ckpt['epoch']) + 1
-                self.train_stats_tracker.load_from_checkpoint_dict(resume_ckpt.get("train_stats", {}))
-                self.load_checkpoint_extra(resume_ckpt.get("extra", {}))
-            else:
-                self.epoch = 1
-        else:
-            self.epoch = 1
-        
+        self.epoch = 1
+        resume_ckpt = self.load_previous_training()
+        if resume_ckpt is not None:
+            self.epoch = int(resume_ckpt['epoch']) + 1
+            self.train_stats_tracker.load_from_checkpoint_dict(resume_ckpt.get("train_stats", {}))
+            self.load_checkpoint_extra(resume_ckpt.get("extra", {}))
+
+        # The time of the epochs that an earlier run trained.
+        earlier_seconds = self.train_stats_tracker.total_time()
         self.train_stats_tracker.start_timer()
         self.best_perf = self.train_stats_tracker.get_best()
         self.epoch_stats_tracker = EpochStats()
@@ -504,6 +511,8 @@ class TrainManager(Loggable):
 
         maybe_cleanup_ddp()
 
+        TrainManager.training_seconds += self.train_stats_tracker.total_time()
+        TrainManager.spent_seconds += self.train_stats_tracker.total_time() - earlier_seconds
         h, m, s = convert_to_hms(self.train_stats_tracker.total_time())
         self.logger.print_it('Training for "{}" with seed {} completed in: {}:{:02d}:{:02d}'.format(self.model_name, self.seed, h, m, s))
 
@@ -534,6 +543,33 @@ class TrainManager(Loggable):
                     return self.train_stats_tracker
                 else:
                     return
+
+    def load_previous_training(self) -> Optional[dict[str, Any]]:
+        """Load the checkpoint of an earlier training in this folder, unless the configs ask to retrain, and return it.
+
+        A finished training, one that reached its last epoch, is reused, and one that stopped earlier is continued
+        from its last epoch. Otherwise, or to retrain, the folder's checkpoints are deleted and None is returned, so
+        that the training starts from scratch and never mixes with an older one. With reuse_only, anything but a
+        finished training raises a FileNotFoundError.
+        """
+        latest = None if self.train_configs.retrain else self.ckpts_manager.latest_epoch_checkpoint()
+        epochs = self.train_configs.scheduler_config.epochs
+        if self.train_configs.reuse_only and (latest is None or latest[0] < epochs):
+            found = 'nothing' if latest is None else f'a training stopped at epoch {latest[0]} of {epochs}'
+            raise FileNotFoundError(f'This run only loads trained models, and found {found} for {self.name} in '
+                                    f'{self.resume_folder}. Train it first with the same settings, with '
+                                    f'train_defender.py or run.py.')
+        if latest is not None:
+            epoch, path = latest
+            if epoch >= epochs:
+                self.logger.print_it(f'Found a finished training of {self.name} ({epoch} epochs) in '
+                                     f'{self.resume_folder}: reusing it. Pass --retrain to train it again.')
+            else:
+                self.logger.print_it(f'Found a training of {self.name} stopped at epoch {epoch} of {epochs} in '
+                                     f'{self.resume_folder}: continuing it. Pass --retrain to start again.')
+            return self.ckpts_manager.resume(path=path)
+        self.ckpts_manager.clear()
+        return None
 
     def get_checkpoint_extra(self) -> dict[str, Any]:
         """Return extra training state to store in checkpoints. Override when a defense has some."""

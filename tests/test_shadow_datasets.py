@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import torch
 from torch.utils.data import TensorDataset
@@ -27,11 +27,10 @@ def build(n_shadow_datasets, folder):
     pool = IndexedDataset(TensorDataset(torch.zeros(1000, 1), torch.zeros(1000, dtype=torch.long)))
     auditing = Mock(get_all_ids=lambda: AUDIT_IDS)
     auditing.get.return_value.get_indices.return_value = AUDIT_IDS
-    with patch.object(shadow_data_manager, 'DEFAULT_SHADOW_DATASETS_FOLDER', folder):
-        return shadow_data_manager.ShadowDatasetsManager(
-            attacker_data_distribution=MultiDatasets([pool], ids=['all']), auditing_dataset=auditing,
-            shadow_configs=SimpleNamespace(mode='offline', n_shadow_datasets=n_shadow_datasets, seed=0),
-            attacker_hash='test_replicas', logger=QuietLogger())
+    return shadow_data_manager.ShadowDatasetsManager(
+        attacker_data_distribution=MultiDatasets([pool], ids=['all']), auditing_dataset=auditing,
+        shadow_configs=SimpleNamespace(mode='offline', n_shadow_datasets=n_shadow_datasets, seed=0),
+        cache_folder=folder, logger=QuietLogger())
 
 
 class ShadowDatasetsTests(unittest.TestCase):

@@ -12,7 +12,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import torch
 from torch.utils.data import ConcatDataset, Dataset, Subset, TensorDataset
@@ -172,11 +171,10 @@ class PipelineTests(IndexTrackingAssertions):
                                           logger=_SilentLogger())
         for labels in ('original', 'mia'):
             self.assert_consistent(auditing.get(labels=labels))
-        with tempfile.TemporaryDirectory() as shadow_folder, \
-                patch.object(shadow_data_manager, 'DEFAULT_SHADOW_DATASETS_FOLDER', shadow_folder):
+        with tempfile.TemporaryDirectory() as shadow_folder:
             shadows = shadow_data_manager.ShadowDatasetsManager(self.attacker, auditing,
                                                             ShadowDataConfigs(n_shadow_datasets=2, mode='online', seed=7),
-                                                            attacker_hash='test_index_tracking', logger=_SilentLogger())
+                                                            cache_folder=shadow_folder, logger=_SilentLogger())
             self.assert_consistent(shadows.get(0, labels='original'))
 
 

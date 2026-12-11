@@ -1,6 +1,7 @@
 import pathlib
 import hashlib
 import json
+from dataclasses import asdict
 # from dataclasses import dataclass, field
 from src.utils.variables import (DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOLDER, DEFAULT_LOG_FOLDER,
                                  DEFAULT_DATASETS_FOLDER, HAMP_PAPER_PARAMETERS, HAMP_FALLBACK_DATASET,
@@ -18,7 +19,11 @@ from src.utils.variables import (DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOL
                                  OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITECTURES,
                                  OSLO_PAPER_VALIDATION_COPIES, OSLO_FALLBACK_DATASET, OSLO_PAPER_REPLACEMENT,
                                  OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS,
-                                 TABULAR_DATASETS, SYNTHETIC_DATASETS)
+                                 TABULAR_DATASETS, SYNTHETIC_DATASETS, SYNTHETIC_TRAIN_SHARE, SHARED_CODE_VERSION,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT,
+                                 PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS, SAM_VARIANT_DEFAULTS)
 from dataclasses import field
 from pydantic.dataclasses import dataclass
 from pydantic import ConfigDict, Field, ValidationError, TypeAdapter
@@ -100,7 +105,11 @@ class TrainConfigs:
     seed: Optional[int] = 12345
     # Maximum norm of the gradients, clipped before each optimizer step; unset, no clipping.
     grad_clip: Optional[float] = None
-    resume: Optional[bool] = True
+    # Train from scratch even when the checkpoint folder holds a training, and overwrite it. Unset, a finished training
+    # is reused and an interrupted one continued.
+    retrain: Optional[bool] = False
+    # Only load a finished training, and raise if there is none: attack_defender.py's target.
+    reuse_only: Optional[bool] = False
     ckpts_folder: Optional[pathlib.Path] = DEFAULT_MODELS_FOLDER
     resume_ckpts_folder: Optional[pathlib.Path] = DEFAULT_RESUME_CKPTS_FOLDER
 
@@ -623,6 +632,8 @@ class DefenderConfigs:
     model: ModelConfigs
     train: TrainConfigs
     defense: DefenseConfigs
+    # The defender's folder, named by its run key: its settings and its trained models.
+    folder: Optional[pathlib.Path] = None
 
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
@@ -634,6 +645,9 @@ class AttackerConfigs:
     train: TrainConfigs
     attack: AttackConfigs
     evaluation: EvaluationConfigs = field(default_factory=EvaluationConfigs)
+    # The attacker's folder, named by its run key: its settings, its trained models and its shadow datasets. Unset,
+    # the shadow datasets are drawn again rather than stored.
+    folder: Optional[pathlib.Path] = None
 
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
@@ -665,7 +679,7 @@ DH_MODES = ['dh', 'dh_white', 'dh_black', 'dh_random', 'dh-attack', 'dh-attack_w
             'dh-attack_random']
 # These attacks always train one shadow model, whatever --n_shadows; UBA trains none.
 ONE_SHADOW_MODEL_MODES = ['quantile'] + PMIA_MODES + SBA_MODES + NOISE_ROBUSTNESS_MODES + TRANSFER_MODES + OSLO_MODES
-# --n_shadows is left out of these attacks' hashes, so that it cannot tell apart two runs of the same attack.
+# --n_shadows is left out of these attacks' run keys, so that it cannot tell apart two runs of the same attack.
 N_SHADOWS_UNUSED_MODES = ONE_SHADOW_MODEL_MODES + UBA_MODES
 
 
@@ -695,54 +709,104 @@ def oslo_architectures(settings: Any, tabular: bool) -> Tuple[List[str], List[st
     return list(source), list(validation)
 
 
-def get_relevant_settings(settings: Any, mode: str = 'attacker') -> Dict[str, Any]:
-    assert mode in ['attacker', 'defender', 'experiment'], f"Mode '{mode}' to get relevant settings not recognized! Choose between 'attacker', 'defender' or 'experiment'."
-    if mode == 'attacker':
-        # The seed sets the attacker's data split, auditing samples and shadow datasets. The defender's share sets
-        # which samples are left for the attacker's pool, and the defender's sets the auditing samples come from. The
-        # calibration samples are held out of the shadow datasets; the decision rule only acts after the attack.
-        attacker_settings = ['dataset', 'val_split', 'defender_data_split_perc', 'n_auditing_samples', 'audit_in_perc',
-                             'n_calibration_samples', 'n_shadows', 'seed']
-        relevant_settings = {k: v for k, v in vars(settings).items() if k.startswith('attacker_') or k in attacker_settings}
-    elif mode == 'defender':
-        # The seed sets the defender/attacker data split (and Selena's model split), so defenders trained with
-        # different seeds must not share checkpoint folders.
-        defender_settings = ['dataset', 'val_split', 'defender_model', 'perf_metrics', 'perf_metric_to_track', 'seed']
-        relevant_settings = {k: v for k, v in vars(settings).items() if k.startswith('defender_') or k in defender_settings}
+# Training settings that never change what a run trains: where it runs, whether to reuse, and where it writes. lr_sched
+# is unused: the schedule is scheduler_config's.
+UNKEYED_TRAIN_SETTINGS = ('device', 'distributed', 'retrain', 'reuse_only', 'ckpts_folder', 'resume_ckpts_folder',
+                          'lr_sched')
+
+
+def data_key_settings(base: DatasetConfigs, attacker: bool) -> Dict[str, Any]:
+    """Return what decides one side's samples, for its run key: the dataset, the seed and the defender's share with its
+    split into train, validation and test, the attacker's share for the attacker, and a synthetic dataset's generation
+    settings."""
+    data = {'dataset': base.name,
+            'seed': base.seed,
+            'defender_share': base.def_split,
+            'defender_split_shares': {'train': PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
+                                      'validation': PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
+                                      'test': PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT}}
+    # The defender's sets do not depend on the attacker's share; the attacker's pool does.
+    if attacker:
+        data['attacker_share'] = base.att_split
+    if base.name in SYNTHETIC_DATASETS:
+        data['synthetic'] = {'settings': SYNTHETIC_DATASETS[base.name],
+                             'train_share': SYNTHETIC_TRAIN_SHARE,
+                             'seed': base.generation_seed or 0}
+    return data
+
+
+def train_key_settings(train: TrainConfigs) -> Dict[str, Any]:
+    """Return the training settings of one side, for its run key: all of them but UNKEYED_TRAIN_SETTINGS. The settings
+    of the SAM-like optimizers enter only with such an optimizer, with SAM_VARIANT_DEFAULTS, which fills the unset
+    ones."""
+    settings = asdict(train)
+    for name in UNKEYED_TRAIN_SETTINGS:
+        settings.pop(name)
+    optimizer = settings['optimizer_config']
+    if optimizer['name'] in ('sgd', 'adam', 'adamw'):
+        optimizer['extra'] = {}
     else:
-        exclude_keys = ["resume", "device"]
-        relevant_settings = {k: str(v) if isinstance(v, pathlib.PosixPath) else v for k, v in vars(settings).items() if k not in exclude_keys}
-    if getattr(settings, 'attacker_mode', None) in N_SHADOWS_UNUSED_MODES:
-        relevant_settings.pop('n_shadows', None)
-    if mode == 'attacker' and getattr(settings, 'attacker_mode', None) in OSLO_MODES:
-        # OSLO's surrogates leave out the target's architecture, so it sets which surrogates the attacker trains.
-        relevant_settings['defender_model'] = settings.defender_model
-    if getattr(settings, 'dataset', None) in SYNTHETIC_DATASETS:
-        # The data itself: its generation settings in variables.py and its seed, so that runs on different synthetic
-        # data never share models.
-        relevant_settings['synthetic_data'] = {'settings': SYNTHETIC_DATASETS[settings.dataset],
-                                               'seed': getattr(settings, 'synthetic_seed', None) or 0}
-    # Unset optional settings are left out, so that adding a new option does not change the hashes of existing runs.
-    return {k: v for k, v in relevant_settings.items() if v is not None}
+        optimizer['extra'] = {**optimizer['extra'], 'defaults': SAM_VARIANT_DEFAULTS}
+    return settings
+
+
+def run_key_settings(settings: Any, configs: 'ExperimentConfigs') -> Dict[str, Dict[str, Any]]:
+    """Return the settings that each run key hashes, by side: 'defender', 'attacker' and 'experiment'.
+
+    They are the resolved settings that decide what the side trains or computes, unset paper values included, with the
+    version of each method and SHARED_CODE_VERSION. Folders, the device and the options of methods the run does not
+    use are left out (docs/guide/reuse.md).
+    """
+    # Imported here: the defenses and the attacks import this module.
+    from src.mia.defenses import get_defender_class
+    from src.mia.attacks import get_attacker_class
+    defender_class = get_defender_class(settings.defender_mode)
+    attacker_class = get_attacker_class(settings.attacker_mode)
+    defender, attacker = configs.defender, configs.attacker
+    defender_settings = {'shared_code_version': SHARED_CODE_VERSION,
+                         'data': data_key_settings(defender.dataset.base, attacker=False),
+                         'model': asdict(defender.model),
+                         'train': train_key_settings(defender.train),
+                         'defense': defender_class.trained_model_key_settings(defender.defense)}
+    shadows = {'mode': attacker.dataset.shadow.mode, 'share': PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS}
+    if settings.attacker_mode not in N_SHADOWS_UNUSED_MODES:
+        shadows['datasets'] = attacker.dataset.shadow.n_shadow_datasets
+    attacker_settings = {'shared_code_version': SHARED_CODE_VERSION,
+                         'data': data_key_settings(attacker.dataset.base, attacker=True),
+                         'auditing': {'samples': attacker.dataset.auditing.n_auditing_samples,
+                                      'member_share': attacker.dataset.auditing.in_perc},
+                         # Held out of the shadow datasets.
+                         'calibration_samples': attacker.evaluation.n_calibration_samples,
+                         'shadows': shadows,
+                         'model': asdict(attacker.model),
+                         'train': train_key_settings(attacker.train),
+                         'attack': {'attack': attacker.attack.strategy,
+                                    'version': attacker_class.version,
+                                    'settings': asdict(attacker.attack)}}
+    # The decision rules act on the attack's scores, so they change only the experiment's results.
+    experiment_settings = {'defender': defender_settings,
+                           'defense': defender_class.defense_key_settings(defender.defense),
+                           'attacker': attacker_settings,
+                           'evaluation': {'decision_rules': attacker.evaluation.decision_rules,
+                                          'calibration_fpr': attacker.evaluation.calibration_fpr}}
+    return {'defender': defender_settings, 'attacker': attacker_settings, 'experiment': experiment_settings}
+
+
+def run_key(key_settings: Dict[str, Any]) -> str:
+    """Return a run key: the MD5 hash of the key settings, as JSON with sorted keys."""
+    return hashlib.md5(json.dumps(key_settings, sort_keys=True).encode()).hexdigest()
+
 
 def get_hash_from_settings(settings: Any, mode: str = 'attacker') -> str:
-    relevant_settings = get_relevant_settings(settings, mode=mode)
-    # Convert settings dict to a JSON string with sorted keys to ensure consistent ordering
-    settings_str = json.dumps(relevant_settings, sort_keys=True)
-    # Create a MD5 hash of the settings string
-    hash_object = hashlib.md5(settings_str.encode())
-    # Return the hexadecimal representation of the hash
-    return hash_object.hexdigest()
+    """Return the run key of one side, 'defender', 'attacker' or 'experiment', of the run that the settings describe."""
+    assert mode in ['attacker', 'defender', 'experiment'], \
+        f"Mode '{mode}' not recognized! Choose between 'attacker', 'defender' or 'experiment'."
+    configs = generate_configs_from_settings(settings)
+    return {'defender': configs.defender.hash, 'attacker': configs.attacker.hash, 'experiment': configs.hash}[mode]
+
 
 def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
-    exp_hash = get_hash_from_settings(settings, mode='experiment')
-    defender_hash = get_hash_from_settings(settings, mode='defender')
-    attacker_hash = get_hash_from_settings(settings, mode='attacker')
-    exp_log_folder = settings.out_folder/'experiments'/exp_hash/'logs'
-    defender_ckpts_folder = settings.out_folder/'defenders'/defender_hash/'ckpts'
-    defender_resume_ckpts_folder = settings.out_folder/'defenders'/defender_hash/'resume_ckpts'
-    attacker_ckpts_folder = settings.out_folder/'attackers'/attacker_hash/'ckpts'
-    attacker_resume_ckpts_folder = settings.out_folder/'attackers'/attacker_hash/'resume_ckpts'
+    """Build the configs of the defender and the attacker from the settings, with their run keys and folders."""
     defender_dataset_configs = DatasetConfigs(name=settings.dataset,
                                             data_folder=settings.datasets_folder,
                                             generation_seed=getattr(settings, 'synthetic_seed', None),
@@ -780,11 +844,8 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                         device=settings.device,
                                         distributed=settings.distributed,
                                         seed=settings.seed,
-                                        resume=settings.resume,
-                                        ckpts_folder=defender_ckpts_folder,
-                                        resume_ckpts_folder=defender_resume_ckpts_folder)
+                                        retrain=settings.retrain in ('defender', 'all'))
     defender_log_configs = LogConfigs(name='defender',
-                                    log_folder=exp_log_folder,
                                     log_mode='smart')
 
     if settings.defender_mode in ['no', 'none', 'vanilla']:
@@ -910,7 +971,10 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
             mmd_lambda = MMD_PAPER_LAMBDAS.get(settings.dataset, MMD_PAPER_LAMBDAS[fallback])
         defender_defense_configs = MmdDefenseConfigs(lmbd=mmd_lambda,
                                                     use_mixup=True if settings.defender_mode in ['mmd_mixup', 'mmd-mixup'] else False,
-                                                    mixup_alpha=settings.defender_mixup_alpha)
+                                                    # Unused without mixup, so that it does not change the run key.
+                                                    mixup_alpha=(settings.defender_mixup_alpha
+                                                                 if settings.defender_mode in ['mmd_mixup', 'mmd-mixup']
+                                                                 else 0.0))
     elif settings.defender_mode in ['ldl']:
         # Bit-flip noise only suits binary features; every other dataset, news (TF-IDF) included, gets Gaussian noise.
         noise_type = "bernoulli" if settings.dataset in ["purchase", "texas"] else "normal"
@@ -947,7 +1011,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                                                 feature_noise_std=settings.defender_augment_feature_noise_std)
     else:
         raise ValueError('Defense mode "{}" not recognized!'.format(settings.defender_mode))
-    defender_configs = DefenderConfigs(hash=defender_hash,
+    defender_configs = DefenderConfigs(hash='',
                                     dataset=full_data_configs,
                                     log=defender_log_configs,
                                     model=defender_model_configs,
@@ -960,7 +1024,6 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
     #                             clip_per_layer=settings.att_dp_clip_per_layer,
     #                             grad_sample_mode=settings.att_dp_grad_sample_mode)
     attacker_log_configs = LogConfigs(name='attacker',
-                                    log_folder=exp_log_folder,
                                     log_mode='smart')
     attacker_model_configs = ModelConfigs(model_name=settings.attacker_model,
                                             im_channels=defender_dataset_configs.im_channels,
@@ -983,9 +1046,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                             device=settings.device,
                                             distributed=settings.distributed,
                                             seed=settings.seed,
-                                            resume=settings.resume,
-                                            ckpts_folder=attacker_ckpts_folder,
-                                            resume_ckpts_folder=attacker_resume_ckpts_folder)
+                                            retrain=settings.retrain in ('attacker', 'all'))
     
 
     if settings.attacker_mode in ['online_robust', 'offline_robust', 'on_robust', 'off_robust']:
@@ -1147,7 +1208,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
         raise ValueError('Attack mode "{}" not recognized!'.format(settings.attacker_mode))
     if settings.attacker_mode in ONE_SHADOW_MODEL_MODES:
         attacker_shadow_configs.n_shadow_datasets = 1
-    attacker_configs = AttackerConfigs(hash=attacker_hash,
+    attacker_configs = AttackerConfigs(hash='',
                                         log=attacker_log_configs,
                                         dataset=full_data_configs,
                                         model=attacker_model_configs,
@@ -1159,7 +1220,17 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                             n_calibration_samples=settings.n_calibration_samples,
                                             seed=settings.seed))
     
-    experiment_configs = ExperimentConfigs(hash=exp_hash,
+    experiment_configs = ExperimentConfigs(hash='',
                                             defender=defender_configs,
                                             attacker=attacker_configs)
+    # Each side's folder is named by its run key, a hash of what it trains or computes (run_key_settings).
+    keys = {side: run_key(key_settings)
+            for side, key_settings in run_key_settings(settings, experiment_configs).items()}
+    experiment_configs.hash = keys['experiment']
+    for side, configs in (('defender', defender_configs), ('attacker', attacker_configs)):
+        configs.hash = keys[side]
+        configs.folder = settings.out_folder/f'{side}s'/keys[side]
+        configs.train.ckpts_folder = configs.folder/'ckpts'
+        configs.train.resume_ckpts_folder = configs.folder/'resume_ckpts'
+        configs.log.log_folder = settings.out_folder/'experiments'/keys['experiment']/'logs'
     return experiment_configs

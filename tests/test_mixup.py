@@ -44,10 +44,10 @@ from src.utils.log import get_logger
 from tests.test_relax_loss import OPTIMIZERS, QuietLogger, build_data, build_model, params_finite, pretrain
 
 
-def make_manager(args, model, data, optimizer, epochs, folder, resume=False) -> MixupTrainManager:
+def make_manager(args, model, data, optimizer, epochs, folder) -> MixupTrainManager:
     configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=optimizer, lr=args.adam_lr if optimizer == 'adam' else args.lr),
                            scheduler_config=SchedulerConfigs(name='const', epochs=epochs),
-                           batch_size=args.batch_size, device=args.device, seed=args.seed, resume=resume,
+                           batch_size=args.batch_size, device=args.device, seed=args.seed,
                            ckpts_folder=folder / 'ckpts', resume_ckpts_folder=folder / 'resume_ckpts')
     manager = MixupTrainManager(train_configs=configs, name='mixup_smoke', logger=args.logger,
                                 mixup_configs=MixupDefenseConfigs(alpha=args.alpha))
@@ -261,8 +261,8 @@ def check_resume(args, data, optimizer: str, folder: Path, full_lambdas: list) -
     errors = []
     half = max(args.epochs // 2, 1)
     try:
-        make_manager(args, build_model(args), data, optimizer, half, folder, resume=True).train()
-        manager = make_manager(args, build_model(args), data, optimizer, args.epochs, folder, resume=True)
+        make_manager(args, build_model(args), data, optimizer, half, folder).train()
+        manager = make_manager(args, build_model(args), data, optimizer, args.epochs, folder)
         with record_mixup(manager) as calls:
             manager.train()
         epochs_run = sorted({epoch for epoch, *_ in calls})

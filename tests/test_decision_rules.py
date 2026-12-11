@@ -160,7 +160,7 @@ class EvaluationTest(unittest.TestCase):
                                                                                generation_seed=None),
                                                           auditing=AuditingDataConfigs(n_auditing_samples=20),
                                                           shadow=None),
-                                  model=None, attack=None, hash='h', log=None,
+                                  model=None, attack=None, hash='h', folder=None, log=None,
                                   evaluation=EvaluationConfigs(decision_rules=['calibrated'], n_calibration_samples=0))
         with patch('src.mia.attacks.base_mia.get_logger_from_configs', return_value=_SilentLogger()), \
                 patch('src.mia.attacks.base_mia.get_defender_datas', return_value=DEFENDER), \
@@ -187,11 +187,10 @@ class CalibrationSamplesTest(unittest.TestCase):
         auditing = AuditingDatasetManager(DEFENDER, AuditingDataConfigs(n_auditing_samples=20, seed=3),
                                           logger=_SilentLogger())
         calibration = CalibrationDatasetManager(ATTACKER, n_samples=50, seed=3, logger=_SilentLogger())
-        with tempfile.TemporaryDirectory() as folder, \
-                patch.object(shadow_data_manager, 'DEFAULT_SHADOW_DATASETS_FOLDER', folder):
+        with tempfile.TemporaryDirectory() as folder:
             shadows = shadow_data_manager.ShadowDatasetsManager(
                 ATTACKER, auditing, ShadowDataConfigs(n_shadow_datasets=n_shadows, mode=mode, seed=3),
-                attacker_hash=mode, calibration_dataset=calibration, logger=_SilentLogger())
+                cache_folder=folder, calibration_dataset=calibration, logger=_SilentLogger())
         return shadows, calibration.get_ids()
 
     def test_a_share_holds_out_that_part_of_the_attackers_data(self):
@@ -220,12 +219,11 @@ class CalibrationSamplesTest(unittest.TestCase):
         small = MultiDatasets(datasets=[_tracked(40, 1000)], ids=['all'])
         calibration = CalibrationDatasetManager(small, n_samples=10, seed=3, logger=_SilentLogger())
         with tempfile.TemporaryDirectory() as folder, \
-                patch.object(shadow_data_manager, 'DEFAULT_SHADOW_DATASETS_FOLDER', folder), \
                 self.assertRaisesRegex(ValueError, '--n_auditing_samples.*--n_calibration_samples.*'
                                                    '--attacker_data_split_perc'):
             shadow_data_manager.ShadowDatasetsManager(
                 small, auditing, ShadowDataConfigs(n_shadow_datasets=4, mode='online', seed=3),
-                attacker_hash='small', calibration_dataset=calibration, logger=_SilentLogger())
+                cache_folder=folder, calibration_dataset=calibration, logger=_SilentLogger())
 
     def test_shadow_datasets_treat_calibration_samples_like_auditing_samples(self):
         for mode, expected in (('offline', 0), ('online', 2)):

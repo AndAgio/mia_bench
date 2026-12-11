@@ -2,7 +2,7 @@ import argparse
 import json
 import os
 import pathlib
-from src.utils.configs import generate_configs_from_settings, get_hash_from_settings, get_relevant_settings
+from src.utils.configs import generate_configs_from_settings, run_key_settings
 from src.utils.training_defaults import apply_training_defaults
 from .variables import QUANTILE_DEFAULT_VAL_SPLIT, QUANTILE_TAIL_HIGH, QUANTILE_TAIL_LEVELS, QUANTILE_TAIL_LOW
 from .variables import BOUNDARY_N_QUERIES, QEBA_REDUCTION_FACTOR
@@ -354,13 +354,19 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--models_folder', type=pathlib.Path, default=DEFAULT_MODELS_FOLDER)
         parser.add_argument('--resume_ckpts_folder', type=pathlib.Path, default=DEFAULT_RESUME_CKPTS_FOLDER)
         parser.add_argument('--metrics_folder', type=pathlib.Path, default=DEFAULT_METRICS_FOLDER)
-        parser.add_argument('--out_folder', type=pathlib.Path, default=DEFAULT_OUT_FOLDER)
+        parser.add_argument('--out_folder', type=pathlib.Path, default=DEFAULT_OUT_FOLDER,
+                                help="Folder of the runs' outputs: defenders, attackers and experiments, each with "
+                                     "one folder per run key, where later runs with the same settings find the "
+                                     "trained models")
         parser.add_argument('--plots_folder', type=pathlib.Path, default=DEFAULT_PLOTS_FOLDER)
         # parser.add_argument('--models_visualization_folder', type=pathlib.Path, default='models_graphviz')
 
         # parser.add_argument('--resume_ckpts_folder', type=str, default='resume_ckpts')
-        parser.add_argument("--resume", action="store_true", default=False,
-                                help="resume training from last checkpoint found",)
+        parser.add_argument("--retrain", choices=['defender', 'attacker', 'all'], default=None,
+                                help="Train from scratch the defender's models, the attacker's, or all, even when "
+                                     "a run with the same settings trained them already, and overwrite them. Unset: "
+                                     "finished trainings are reused, and interrupted ones continue from their last "
+                                     "epoch")
         
         
 
@@ -607,18 +613,20 @@ def build_parser() -> argparse.ArgumentParser:
         return parser
 
 
-def setup_configs_and_folder_from_settings(settings):
-        for mode in ['defender', 'attacker', 'experiment']:
-                hash_code = get_hash_from_settings(settings, mode=mode)
-                print(f"{mode.capitalize()} hash: {hash_code}")
-                out_folder = settings.out_folder / f"{mode}s" / hash_code
-                if mode == 'experiment':
-                        experiment_out_folder = out_folder
+def setup_configs_and_folder_from_settings(settings, sides=('defender', 'attacker', 'experiment')):
+        """Build the configs from the settings and, for each side, create its folder and write in it the settings that
+        its run key hashes. Return the configs and the experiment's folder."""
+        experiment_configs = generate_configs_from_settings(settings)
+        keys = {'defender': experiment_configs.defender.hash, 'attacker': experiment_configs.attacker.hash,
+                'experiment': experiment_configs.hash}
+        key_settings = run_key_settings(settings, experiment_configs)
+        for side in sides:
+                print(f"{side.capitalize()} hash: {keys[side]}")
+                out_folder = settings.out_folder / f"{side}s" / keys[side]
                 os.makedirs(out_folder, exist_ok=True)
                 settings_file = out_folder/'settings.json'
                 with open(settings_file, 'w') as f:
-                        settings_dict = get_relevant_settings(settings, mode=mode)
-                        json.dump(settings_dict, f, indent=4)
-                print(f"{mode.capitalize()} settings saved to {settings_file}")
-        experiment_configs = generate_configs_from_settings(settings)
+                        json.dump(key_settings[side], f, indent=4)
+                print(f"{side.capitalize()} settings saved to {settings_file}")
+        experiment_out_folder = settings.out_folder / "experiments" / keys['experiment']
         return experiment_configs, experiment_out_folder

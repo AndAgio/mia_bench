@@ -63,7 +63,8 @@ class SmokeRunnerTests(unittest.TestCase):
                            "defender_mem_guard_shadow_model_epochs", "defender_mist_submodel_epochs",
                            "defender_purifier_reformer_epochs"):
                 self.assertEqual(getattr(settings, option), 5)
-            self.assertTrue(settings.resume)
+            # The smoke runs reuse finished trainings and continue interrupted ones.
+            self.assertIsNone(settings.retrain)
             if case.kind == "defense":
                 self.assertIn("probe_defender", case.command)
         # Also detect a newly added factory mode not represented by our coverage list.

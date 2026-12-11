@@ -10,13 +10,17 @@ DEFAULT_LOG_FOLDER = PATH_REPO.joinpath('logs')
 DEFAULT_MODELS_FOLDER = PATH_REPO.joinpath('ckpts')
 DEFAULT_RESUME_CKPTS_FOLDER = PATH_REPO.joinpath('resume_ckpts')
 DEFAULT_DATASETS_FOLDER = PATH_REPO.joinpath('datas')
-DEFAULT_SHADOW_DATASETS_FOLDER = PATH_REPO.joinpath('shadow_datas')
 DEFAULT_METRICS_FOLDER = PATH_REPO.joinpath('metrics')
 DEFAULT_OUT_FOLDER = PATH_REPO.joinpath('outs')
 DEFAULT_PLOTS_FOLDER = PATH_REPO.joinpath('plots')
 
 
 DEFAULT_METRICS = ['auc', 'tpr', 'fpr', 'roc']
+
+# Version of the code that every run shares: the data splits, the training loop, the architectures. Every run key
+# includes it, so raising it after a change that alters what runs train makes every run train again rather than reuse
+# models from before the change. Each defense and attack has a version of its own (its class's version attribute).
+SHARED_CODE_VERSION = 1
 
 PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS = 0.6
 PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT = 0.6

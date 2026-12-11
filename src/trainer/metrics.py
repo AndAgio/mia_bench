@@ -1,5 +1,4 @@
-
-# utils/metric_fns.py
+"""The performance metrics that a training can track, by name (get_performance_metric_func)."""
 import torch
 from typing import Sequence, Union
 
@@ -22,16 +21,19 @@ def binary_accuracy_from_logits(preds: torch.Tensor, targets: torch.Tensor, thre
 
 
 def mse(preds: torch.Tensor, targets: torch.Tensor) -> float:
+    """Return the mean squared error of a batch."""
     diff = preds.view(-1).float() - targets.view(-1).float()
     return float((diff ** 2).mean().item())
 
 
 def mae(preds: torch.Tensor, targets: torch.Tensor) -> float:
+    """Return the mean absolute error of a batch."""
     diff = preds.view(-1).float() - targets.view(-1).float()
     return float(diff.abs().mean().item())
 
 
 def rmse(preds: torch.Tensor, targets: torch.Tensor) -> float:
+    """Return the root mean squared error of a batch."""
     diff = preds.view(-1).float() - targets.view(-1).float()
     return float(torch.sqrt((diff ** 2).mean()).item())
 
@@ -95,6 +97,7 @@ def mean_absolute_calibration_error(y_true: torch.Tensor,
 
 
 def get_performance_metric_func(metric_name: str):
+    """Return the metric function of a name, aliases included; raise a ValueError for an unknown name."""
     if metric_name in ['multiclass_accuracy', 'multi_class_accuracy', 'multiclass_acc', 'multi_acc', 'accuracy', 'acc']:
         return multiclass_accuracy_from_logits
     elif metric_name in ['binary_accuracy', 'binary_acc', 'bin_acc']:

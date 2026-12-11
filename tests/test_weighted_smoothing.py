@@ -87,7 +87,7 @@ class WeightedSmoothingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             configs = TrainConfigs(optimizer_config=OptimizerConfigs(name='sgd', lr=0.1),
                                    scheduler_config=SchedulerConfigs(name='const', epochs=4),
-                                   batch_size=5, device='cpu', resume=False,
+                                   batch_size=5, device='cpu',
                                    ckpts_folder=Path(folder) / 'ckpts', resume_ckpts_folder=Path(folder) / 'resume')
             manager = WeightedSmoothingTrainManager(configs, 'weighted_smoothing', logger=MagicMock(),
                                                    weighted_smoothing_configs=WeightedSmoothingDefenseConfigs(plain_epochs=2))
@@ -128,10 +128,10 @@ class WeightedSmoothingTests(unittest.TestCase):
 
     def test_checkpoint_resume_matches_uninterrupted_training(self):
         with tempfile.TemporaryDirectory() as folder:
-            def train_run(directory, epochs, resume=False):
+            def train_run(directory, epochs):
                 configs = TrainConfigs(optimizer_config=OptimizerConfigs(name='sgd', lr=0.1),
                                        scheduler_config=SchedulerConfigs(name='const', epochs=epochs),
-                                       batch_size=5, device='cpu', resume=resume,
+                                       batch_size=5, device='cpu',
                                        ckpts_folder=directory / 'ckpts', resume_ckpts_folder=directory / 'resume')
                 manager = WeightedSmoothingTrainManager(configs, 'weighted_smoothing', logger=MagicMock(),
                                                        weighted_smoothing_configs=WeightedSmoothingDefenseConfigs(plain_epochs=1))
@@ -142,7 +142,7 @@ class WeightedSmoothingTests(unittest.TestCase):
 
             uninterrupted = train_run(Path(folder) / 'full', 3)
             train_run(Path(folder) / 'split', 2)
-            resumed = train_run(Path(folder) / 'split', 3, resume=True)
+            resumed = train_run(Path(folder) / 'split', 3)
             for name, value in uninterrupted.state_dict().items():
                 torch.testing.assert_close(value, resumed.state_dict()[name], rtol=0, atol=0)
 

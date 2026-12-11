@@ -82,7 +82,7 @@ def main():
     configs = TrainConfigs(
         optimizer_config=OptimizerConfigs(name=args.optimizer, lr=args.lr),
         scheduler_config=SchedulerConfigs(name='const', epochs=1),
-        batch_size=args.batch_size, device=args.device, seed=args.seed, resume=False,
+        batch_size=args.batch_size, device=args.device, seed=args.seed,
         ckpts_folder=args.output_dir / 'ckpts', resume_ckpts_folder=args.output_dir / 'resume_ckpts',
     )
     logger = get_logger(name='weighted_smoothing_mnist', log_folder=str(args.output_dir / 'logs'))

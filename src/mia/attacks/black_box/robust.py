@@ -65,7 +65,7 @@ class RobustMIA(BaseMIA):
                                                     auditing_dataset=self.audit_manager,
                                                     calibration_dataset=self.calibration_manager,
                                                     shadow_configs=self.shadow_configs,
-                                                    attacker_hash=self.attacker_hash)
+                                                    cache_folder=self.attacker_folder)
         self.logger.print_it('RobustMIA attacker: definition of shadow models...')
         self.shadow_manager.build_shadow_models(n_models=self.shadow_configs.n_shadow_datasets,
                                                 model_configs=self.model_configs)

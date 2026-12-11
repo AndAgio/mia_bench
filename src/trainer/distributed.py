@@ -1,3 +1,4 @@
+"""Helpers for training on several GPUs with DDP; each does nothing outside DDP."""
 import os
 import torch
 from typing import Tuple
@@ -13,6 +14,7 @@ except Exception:
 
 # ---- DDP setup/teardown ----
 def get_ddp_info() -> Tuple[bool, int, int]:
+    """Return whether DDP is running, this process's rank and the number of processes."""
     try:
         if dist.is_available() and dist.is_initialized():
             return True, dist.get_rank(), dist.get_world_size()
@@ -41,18 +43,22 @@ def maybe_init_ddp(use_ddp: bool, device: str = 'cpu', backend: str = "nccl"):
 
 
 def maybe_cleanup_ddp():
+    """End the DDP process group, if one is running."""
     if ddp_ready():
         dist.destroy_process_group()
 
 
 def ddp_ready() -> bool:
+    """Return whether a DDP process group is running."""
     return (dist is not None) and dist.is_available() and dist.is_initialized()
 
 
 def is_rank0() -> bool:
+    """Return whether this process is rank 0, which writes files; always true outside DDP."""
     return (not ddp_ready()) or dist.get_rank() == 0
 
 
 def ddp_barrier() -> None:
+    """Wait for every DDP rank; nothing outside DDP."""
     if ddp_ready():
         dist.barrier()

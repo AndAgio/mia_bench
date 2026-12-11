@@ -12,6 +12,7 @@ from src.utils.configs import get_hash_from_settings, generate_configs_from_sett
 # from mia.defenses.vanilla import Victim
 from src.mia.defenses import get_defender_class
 from src.mia.attacks import get_attacker_class
+from src.trainer.train_manager import TrainManager
 
 
 def resolve_device(device):
@@ -127,7 +128,7 @@ def process_peak_memory_mb() -> float:
 def aggregation_train_configuration(config) -> dict:
     """Keep result-affecting training settings while excluding seed/path/runtime state."""
     raw = asdict(config)
-    for field in ('seed', 'device', 'distributed', 'resume',
+    for field in ('seed', 'device', 'distributed', 'retrain', 'reuse_only',
                   'ckpts_folder', 'resume_ckpts_folder'):
         raw.pop(field, None)
 
@@ -142,17 +143,42 @@ def aggregation_train_configuration(config) -> dict:
     return normalize(raw)
 
 
-def main():
+def from_scratch_seconds(wall_seconds: float, training_before: float, spent_before: float) -> float:
+    """Return a stage's time as if it had trained its models from scratch.
+
+    The stage took wall_seconds; TrainManager's accumulators held training_before and spent_before when it started.
+    A reused or continued training adds its whole time, the epochs of earlier runs included, in place of the time
+    this process spent on it.
+    """
+    training = TrainManager.training_seconds - training_before
+    spent = TrainManager.spent_seconds - spent_before
+    return wall_seconds - spent + training
+
+
+def main(attack_only: bool = False):
+    """Train (or reuse) the defender, defend it, attack it and write the results.
+
+    With attack_only, as attack_defender.py runs it, the defender's trained model must exist already: the run raises
+    rather than train it.
+    """
     settings = gather_settings()
+    if attack_only and settings.retrain in ('defender', 'all'):
+        raise SystemExit(f'--retrain {settings.retrain} trains the defender again, which attack_defender.py never '
+                         f'does: use run.py, or --retrain attacker.')
     experiment_configs, exp_out_folder = setup_configs_and_folder_from_settings(settings)
+    if attack_only:
+        experiment_configs.defender.train.reuse_only = True
 
     defender_class = get_defender_class(settings.defender_mode)
     defender = defender_class(defender_configs=experiment_configs.defender)
     attacker_class = get_attacker_class(settings.attacker_mode)
     check_pairing(settings, defender, attacker_class, experiment_configs.attacker)
+    # Times count every model as trained from scratch, so that a reused training does not make a run look fast.
     defender_train_start = time.perf_counter()
+    training_before, spent_before = TrainManager.training_seconds, TrainManager.spent_seconds
     trained_defender_model, defender_stats = defender.train_model(train_configs=experiment_configs.defender.train, return_stats=True)
-    defender_training_seconds = time.perf_counter() - defender_train_start
+    defender_training_seconds = from_scratch_seconds(time.perf_counter() - defender_train_start,
+                                                     training_before, spent_before)
     defense_start = time.perf_counter()
     defender.defend_model(device=experiment_configs.defender.train.device)
     defense_application_seconds = time.perf_counter() - defense_start
@@ -165,8 +191,10 @@ def main():
     attacker = attacker_class(defender_model=defender_model,
                             attacker_configs=experiment_configs.attacker)
     attack_optimization_start = time.perf_counter()
+    training_before, spent_before = TrainManager.training_seconds, TrainManager.spent_seconds
     attacker.optimize(train_config=experiment_configs.attacker.train)
-    attack_optimization_seconds = time.perf_counter() - attack_optimization_start
+    attack_optimization_seconds = from_scratch_seconds(time.perf_counter() - attack_optimization_start,
+                                                       training_before, spent_before)
 
     # Compute class/correctness slices outside the query counter: this is evaluation,
     # not part of the attack's target-model query budget.

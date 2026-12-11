@@ -32,7 +32,7 @@ def make_manager(folder, optimizer='adamw', grad_clip=None, loss='crossentropy',
     configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=optimizer, lr=1e-3, weight_decay=1e-2,
                                                              extra=extra or {}),
                            scheduler_config=SchedulerConfigs(name='const', epochs=epochs), batch_size=8,
-                           loss=loss, metrics=(), metric_to_track=None, grad_clip=grad_clip, resume=False,
+                           loss=loss, metrics=(), metric_to_track=None, grad_clip=grad_clip,
                            ckpts_folder=Path(folder) / 'ckpts', resume_ckpts_folder=Path(folder) / 'resume')
     generator = torch.Generator().manual_seed(0)
     data = [IndexedDataset(TensorDataset(torch.randn(16, 4, generator=generator), torch.randint(0, 3, (16,))))

@@ -41,7 +41,7 @@ class AttackPMIA(BaseMIA):
                                                     auditing_dataset=self.audit_manager,
                                                     calibration_dataset=self.calibration_manager,
                                                     shadow_configs=self.shadow_configs,
-                                                    attacker_hash=self.attacker_hash)
+                                                    cache_folder=self.attacker_folder)
 
     def optimize(self, train_config: TrainConfigs):
         """Do nothing: Attack-P trains no model."""

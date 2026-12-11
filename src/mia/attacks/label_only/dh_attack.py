@@ -52,7 +52,7 @@ class DHAttack(BaseMIA):
                                                     auditing_dataset=self.audit_manager,
                                                     calibration_dataset=self.calibration_manager,
                                                     shadow_configs=self.shadow_configs,
-                                                    attacker_hash=self.attacker_hash)
+                                                    cache_folder=self.attacker_folder)
         self.logger.print_it('DHAttack: definition of shadow models...')
         self.shadow_manager.add_dataset_replicas(index=0,
                                                 n_replicas=self.attack_configs.n_models)

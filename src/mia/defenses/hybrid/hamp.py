@@ -1,4 +1,5 @@
-from typing import List, Optional, Union, Callable
+from dataclasses import asdict
+from typing import Any, Callable, Dict, List, Optional, Union
 import torch
 from src.data import get_dataset_mean_std
 from src.trainer.train_manager import TrainManager
@@ -22,6 +23,16 @@ class HampDefender(BaseDefender):
         # Only test_only mode keeps the standard training, so only there the trained model is undefended.
         self.inference_only = self.hamp_configs.mode == 'test_only'
 
+    @classmethod
+    def trained_model_key_settings(cls, defense_configs) -> Dict[str, Any]:
+        """Return vanilla's settings in test_only mode, which trains vanilla's model; otherwise HAMP's training
+        settings without the mode, so that train_only and full share their trained model."""
+        if defense_configs.mode == 'test_only':
+            return {'defense': 'none'}
+        settings = asdict(defense_configs)
+        del settings['mode']
+        return {'defense': defense_configs.strategy, 'version': cls.version, 'settings': settings}
+
     def train_model(self, train_configs, return_stats: bool = False):
         """Train with HAMP's soft labels and regularizer, or normally in test_only mode, and return the best model."""
         self.logger.print_it(f"Hamp Defender: selected mode {self.hamp_configs.mode}")
@@ -36,7 +47,7 @@ class HampDefender(BaseDefender):
         elif self.hamp_configs.mode == 'test_only':
             self.logger.print_it("Hamp Defender: test_only mode selected, training with standard loss and labels.")
             train_manager = TrainManager(train_configs=train_configs,
-                                        name=self.name,
+                                        name=self.trained_model_name,
                                         logger=self.logger)
         else:
             raise ValueError(f"Hamp Defender: Unknown mode {self.hamp_configs.mode}!")

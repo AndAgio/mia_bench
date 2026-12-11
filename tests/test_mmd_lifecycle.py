@@ -14,7 +14,7 @@ from tests.test_mmd_training import OPTIMIZERS
 from tests.test_relax_loss import QuietLogger
 
 
-def make_training_manager(folder, optimizer, use_mixup, resume=False):
+def make_training_manager(folder, optimizer, use_mixup):
     torch.manual_seed(4)
     model = torch.nn.Sequential(torch.nn.BatchNorm1d(2), torch.nn.Dropout(0.2), torch.nn.Linear(2, 2))
     model.name = 'mmd_tiny'
@@ -27,7 +27,7 @@ def make_training_manager(folder, optimizer, use_mixup, resume=False):
     configs = TrainConfigs(optimizer_config=OptimizerConfigs(name=optimizer, lr=0.01),
                            scheduler_config=SchedulerConfigs(name='const', epochs=3),
                            # ESAM selects half the CE batch; keep at least two samples for training BN1d.
-                           batch_size=4, device='cpu', seed=17, resume=resume,
+                           batch_size=4, device='cpu', seed=17,
                            ckpts_folder=folder / 'ckpts', resume_ckpts_folder=folder / 'resume')
     manager = MmdTrainManager(configs, name='mmd_lifecycle', logger=QuietLogger(),
                               mmd_configs=MmdDefenseConfigs(use_mixup=use_mixup))
@@ -65,7 +65,7 @@ class MmdLifecycleTests(unittest.TestCase):
                         interrupted.train_executions = stop_after_checkpoint
                         with self.assertRaisesRegex(RuntimeError, 'test interruption'):
                             interrupted.train()
-                        resumed = make_training_manager(root / 'resumed', optimizer, use_mixup, resume=True)
+                        resumed = make_training_manager(root / 'resumed', optimizer, use_mixup)
                         resumed.train()
                         self.assertEqual(sorted(resumed.train_stats_tracker.history), [1, 2, 3])
                         for name, tensor in full.model.state_dict().items():

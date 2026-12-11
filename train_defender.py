@@ -18,7 +18,8 @@ def get_device(dev_str: str = 'cpu'):
 
 def main():
     settings = gather_settings()
-    experiment_configs, exp_out_folder = setup_configs_and_folder_from_settings(settings)
+    # Only the defender's folder: its run key is the one run.py computes for the same defender settings.
+    experiment_configs, exp_out_folder = setup_configs_and_folder_from_settings(settings, sides=('defender',))
 
     print("\n\n================= Device Configurations =================")
     print(f"Using device: {experiment_configs.defender.train.device}")

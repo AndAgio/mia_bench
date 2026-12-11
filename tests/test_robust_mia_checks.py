@@ -22,7 +22,7 @@ def build(mode, n_shadows=2, a=.5, dataset='cifar10'):
         attack.base_dataset_configs = SimpleNamespace(name=dataset)
         attack.seed = 0
         for name in ('attacker_data_distribution', 'audit_manager', 'calibration_manager', 'attacker_hash',
-                     'model_configs'):
+                     'attacker_folder', 'model_configs'):
             setattr(attack, name, None)
     with patch.object(BaseMIA, '__init__', fake_init), \
             patch('src.mia.attacks.black_box.robust.ShadowManager'):

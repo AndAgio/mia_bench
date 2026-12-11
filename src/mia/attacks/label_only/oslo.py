@@ -111,7 +111,7 @@ class OsloMIA(BaseMIA):
                                                     auditing_dataset=self.audit_manager,
                                                     calibration_dataset=self.calibration_manager,
                                                     shadow_configs=self.shadow_configs,
-                                                    attacker_hash=self.attacker_hash)
+                                                    cache_folder=self.attacker_folder)
         self.shadow_manager.add_dataset_replicas(index=0, n_replicas=len(architectures))
         self.shadow_manager.build_shadow_models(n_models=len(architectures), model_configs=self.model_configs,
                                                 architectures=architectures)
