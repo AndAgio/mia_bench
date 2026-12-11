@@ -18,6 +18,7 @@ class PositionalEmbedding1D(nn.Module):
     """Adds (optionally learned) positional embeddings to the inputs."""
 
     def __init__(self, seq_len, dim):
+        """Build learned position embeddings for seq_len positions of size dim."""
         super().__init__()
         self.pos_embedding = nn.Parameter(torch.zeros(1, seq_len, dim))
     
@@ -27,7 +28,8 @@ class PositionalEmbedding1D(nn.Module):
 
 
 class ViT(nn.Module):
-    """
+    """The Vision Transformer (Dosovitskiy et al., ICLR 2021), with ImageNet weights if pretrained.
+
     Args:
         name (str): Model name, e.g. 'B_16'
         pretrained (bool): Load pretrained weights
@@ -58,6 +60,9 @@ class ViT(nn.Module):
         num_classes: Optional[int] = None,
         record_embedding: bool = False,
     ):
+        """Build the model of the configuration name (ImageNet weights if pretrained), for images of this size and
+        channels, with num_classes outputs.
+        """
         super().__init__()
         self.name = 'vit'
 
@@ -144,6 +149,7 @@ class ViT(nn.Module):
         
     @torch.no_grad()
     def init_weights(self):
+        """Initialize the weights as the original implementation does."""
         def _init(m):
             if isinstance(m, nn.Linear):
                 nn.init.xavier_uniform_(m.weight)  # _trunc_normal(m.weight, std=0.02)  # from .initialization import _trunc_normal
@@ -154,6 +160,15 @@ class ViT(nn.Module):
         nn.init.constant_(self.fc.bias, 0)
         nn.init.normal_(self.positional_embedding.pos_embedding, std=0.02)  # _trunc_normal(self.positional_embedding.pos_embedding, std=0.02)
         nn.init.constant_(self.class_token, 0)
+
+    def feature(self, x):
+        """Return the class token's representation, which the classifier reads, without gradients."""
+        with torch.no_grad():
+            return self.forward(x, return_emb=True)[1]
+
+    def get_last_layer(self):
+        """Return the classifier."""
+        return self.fc
 
     def forward(self, x, return_emb=False):
         """Breaks image into patches, applies transformer, applies MLP head.

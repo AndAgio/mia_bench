@@ -1,3 +1,4 @@
+"""The benchmark's architectures, built by name for a dataset's inputs and classes."""
 from .resnet import ResNet18, ResNet34, ResNet50, ResNet101, ResNet152
 from .vgg import VGG11, VGG13, VGG16, VGG19
 from .mobilenetv3 import MobileNetV3Small, MobileNetV3Large
@@ -17,6 +18,9 @@ from typing import Tuple
 
 
 def get_model(model_name: str, im_channels: int = 3, num_classes: int = 10, im_size: Tuple[int, ...] = (32,32), logger: callable = None):
+    """Return the architecture model_name built for inputs of im_channels channels (the number of features for
+    the tabular MLP) and size im_size, with num_classes outputs; an unknown name raises a ValueError.
+    """
     printer_func = print if logger is None else logger.print_it
     printer_func('Setting up model "{}"...'.format(model_name))
     # Setup model
@@ -75,12 +79,13 @@ def get_model(model_name: str, im_channels: int = 3, num_classes: int = 10, im_s
     elif model_name == 'tabular_mlp':
         model = TabularMLP(input_dim=im_channels, num_classes=num_classes, hidden_dims=[1024, 512, 256])
     else:
-        printer_func('Specified model "{}" not recognized!'.format(model_name))
+        raise ValueError(f'Unknown model "{model_name}": choose among '
+                         f'{", ".join(ARCHITECTURES + TABULAR_ARCHITECTURES)}.')
     return model
 
 
 ARCHITECTURES = ['resnet18', 'resnet34', 'resnet50', 'resnet101', 'resnet152',
-                    'wideresnet_16_8', 'wideresnet_28_2', 'wideresnet_28_10', 'wideresnet_50_2', #'wideresnet_101_2',
+                    'wideresnet_16_8', 'wideresnet_28_2', 'wideresnet_28_10', 'wideresnet_50_2', 'wideresnet_101_2',
                     'vgg11', 'vgg13', 'vgg16', 'vgg19',
                     'mobile_small', 'mobile_large',
                     'inception_v3',

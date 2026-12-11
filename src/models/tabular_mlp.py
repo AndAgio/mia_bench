@@ -1,9 +1,11 @@
+"""The MLP of the tabular datasets."""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
 class TabularMLP(nn.Module):
+    """An MLP for feature vectors: hidden layers with ReLU and dropout, then a linear classifier."""
     def __init__(self, input_dim, num_classes, hidden_dims=[1024, 512, 256], dropout_rate=0.2):
         """
         Args:
@@ -40,6 +42,15 @@ class TabularMLP(nn.Module):
         logits = self.classifier(features)
         
         return logits
+
+    def feature(self, x):
+        """Return the output of the last hidden layer, which the classifier reads, without gradients."""
+        with torch.no_grad():
+            return self.feature_extractor(x)
+
+    def get_last_layer(self):
+        """Return the classifier."""
+        return self.classifier
 
 
 # ==========================================

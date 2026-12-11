@@ -79,11 +79,13 @@ def load_pretrained_weights(
 
 
 def maybe_print(s: str, flag: bool):
+    """Print s if flag is set."""
     if flag:
         print(s)
 
 
 def as_tuple(x):
+    """Return x as a pair, repeated if it is not a tuple already."""
     return x if isinstance(x, tuple) else (x, x)
 
 

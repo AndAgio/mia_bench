@@ -1,3 +1,4 @@
+"""ResNet-18 to 152 (He et al., CVPR 2016), in the CIFAR form, for images of any size."""
 import torch
 import torch.nn as nn
 from torch.autograd import Variable
@@ -14,6 +15,7 @@ class BasicBlock(nn.Module):
     expansion = 1
 
     def __init__(self, in_channels, out_channels, stride=1):
+        """Build the block, from in_channels to out_channels, with the given stride."""
         super().__init__()
 
         #residual function
@@ -37,6 +39,7 @@ class BasicBlock(nn.Module):
             )
 
     def forward(self, x):
+        """Return the output of the module."""
         return nn.ReLU(inplace=False)(self.residual_function(x) + self.shortcut(x))
 
 class Bottleneck(nn.Module):
@@ -45,6 +48,7 @@ class Bottleneck(nn.Module):
     """
     expansion = 4
     def __init__(self, in_channels, out_channels, stride=1):
+        """Build the block, from in_channels to out_channels times 4, with the given stride."""
         super().__init__()
         self.residual_function = nn.Sequential(
             nn.Conv2d(in_channels, out_channels, kernel_size=1, bias=False),
@@ -66,11 +70,16 @@ class Bottleneck(nn.Module):
             )
 
     def forward(self, x):
+        """Return the output of the module."""
         return nn.ReLU(inplace=False)(self.residual_function(x) + self.shortcut(x))
 
 class ResNet(nn.Module):
 
+    """A ResNet in the CIFAR form: a 3x3 first convolution of stride 1 and no max-pool, whatever the image size,
+    then four stages and a global average pooling.
+    """
     def __init__(self, block, num_block, channel=3, num_classes=100):
+        """Build the network of these blocks, with num_block blocks in each of the four stages."""
         super().__init__()
         blk = block(1,1)
         if type(blk) is BasicBlock:
@@ -134,6 +143,7 @@ class ResNet(nn.Module):
         return nn.Sequential(*layers)
 
     def forward(self, x):
+        """Return the logits of a batch."""
         output = self.conv1(x)
         output = self.conv2_x(output)
         output = self.conv3_x(output)
@@ -148,6 +158,7 @@ class ResNet(nn.Module):
         return output
 
     def feature(self, x):
+        """Return the pooled features that the classifier reads, without gradients."""
         with torch.no_grad():
             output = self.conv1(x)
             output = self.conv2_x(output)
@@ -160,21 +171,27 @@ class ResNet(nn.Module):
 
 
 def ResNet18(channel=3, num_classes=10):
+    """Return a ResNet-18."""
     return ResNet(BasicBlock, [2,2,2,2], channel, num_classes)
 
 def ResNet34(channel=3, num_classes=10):
+    """Return a ResNet-34."""
     return ResNet(BasicBlock, [3,4,6,3], channel, num_classes)
 
 def ResNet50(channel=3, num_classes=10):
+    """Return a ResNet-50."""
     return ResNet(Bottleneck, [3,4,6,3], channel, num_classes)
 
 def ResNet101(channel=3, num_classes=10):
+    """Return a ResNet-101."""
     return ResNet(Bottleneck, [3,4,23,3], channel, num_classes)
 
 def ResNet152(channel=3, num_classes=10):
+    """Return a ResNet-152."""
     return ResNet(Bottleneck, [3,8,36,3], channel, num_classes)
 
 def test_resnet():
+    """Print the output shape of a ResNet-50 on one CIFAR image, a check by hand."""
     net = ResNet50()
     y = net(Variable(torch.randn(1,3,32,32)))
     print(y.size())

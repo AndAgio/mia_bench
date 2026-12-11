@@ -1,18 +1,23 @@
+"""InceptionV3 (Szegedy et al., CVPR 2016), for small images and for 224x224 ones."""
 import torch
 import torch.nn as nn
 from torchvision.models import inception
 from .utils import EmbeddingRecorder
+from .stems import is_small_image
 
 
 class BasicConv2d(nn.Module):
 
+    """A convolution without bias, batch normalization and ReLU."""
     def __init__(self, input_channels, output_channels, **kwargs):
+        """Build the module from input_channels to output_channels, with the convolution options."""
         super().__init__()
         self.conv = nn.Conv2d(input_channels, output_channels, bias=False, **kwargs)
         self.bn = nn.BatchNorm2d(output_channels)
         self.relu = nn.ReLU(inplace=False)
 
     def forward(self, x):
+        """Return the output of the module."""
         x = self.conv(x)
         x = self.bn(x)
         x = self.relu(x)
@@ -23,7 +28,9 @@ class BasicConv2d(nn.Module):
 # same naive inception module
 class InceptionA(nn.Module):
 
+    """The first kind of Inception module: 1x1, 5x5, double 3x3 and pooled branches."""
     def __init__(self, input_channels, pool_features):
+        """Build the module, with pool_features channels in the pooled branch."""
         super().__init__()
         self.branch1x1 = BasicConv2d(input_channels, 64, kernel_size=1)
 
@@ -44,6 +51,7 @@ class InceptionA(nn.Module):
         )
 
     def forward(self, x):
+        """Return the output of the module."""
         # x -> 1x1(same)
         branch1x1 = self.branch1x1(x)
 
@@ -66,7 +74,9 @@ class InceptionA(nn.Module):
 # Factorization into smaller convolutions
 class InceptionB(nn.Module):
 
+    """A reduction module that halves the grid: 3x3 and double 3x3 branches of stride 2, and max-pooling."""
     def __init__(self, input_channels):
+        """Build the module."""
         super().__init__()
 
         self.branch3x3 = BasicConv2d(input_channels, 384, kernel_size=3, stride=2)
@@ -80,6 +90,7 @@ class InceptionB(nn.Module):
         self.branchpool = nn.MaxPool2d(kernel_size=3, stride=2)
 
     def forward(self, x):
+        """Return the output of the module."""
         # x - > 3x3(downsample)
         branch3x3 = self.branch3x3(x)
 
@@ -100,7 +111,9 @@ class InceptionB(nn.Module):
 
 # Factorizing Convolutions with Large Filter Size
 class InceptionC(nn.Module):
+    """The Inception module with factorized 7x7 convolutions (1x7 then 7x1)."""
     def __init__(self, input_channels, channels_7x7):
+        """Build the module, with channels_7x7 channels inside the 7x7 branches."""
         super().__init__()
         self.branch1x1 = BasicConv2d(input_channels, 192, kernel_size=1)
 
@@ -129,6 +142,7 @@ class InceptionC(nn.Module):
         )
 
     def forward(self, x):
+        """Return the output of the module."""
         # x -> 1x1(same)
         branch1x1 = self.branch1x1(x)
 
@@ -148,7 +162,9 @@ class InceptionC(nn.Module):
 
 class InceptionD(nn.Module):
 
+    """A reduction module that halves the grid, with 3x3 and factorized 7x7 branches."""
     def __init__(self, input_channels):
+        """Build the module."""
         super().__init__()
 
         self.branch3x3 = nn.Sequential(
@@ -166,6 +182,7 @@ class InceptionD(nn.Module):
         self.branchpool = nn.AvgPool2d(kernel_size=3, stride=2)
 
     def forward(self, x):
+        """Return the output of the module."""
         # x -> 1x1 -> 3x3(downsample)
         branch3x3 = self.branch3x3(x)
 
@@ -182,7 +199,9 @@ class InceptionD(nn.Module):
 
 # same
 class InceptionE(nn.Module):
+    """The Inception module with expanded filter banks (1x3 and 3x1 branches side by side)."""
     def __init__(self, input_channels):
+        """Build the module."""
         super().__init__()
         self.branch1x1 = BasicConv2d(input_channels, 320, kernel_size=1)
 
@@ -201,6 +220,7 @@ class InceptionE(nn.Module):
         )
 
     def forward(self, x):
+        """Return the output of the module."""
         # x -> 1x1 (same)
         branch1x1 = self.branch1x1(x)
 
@@ -238,7 +258,11 @@ class InceptionE(nn.Module):
 
 class InceptionV3_32x32(nn.Module):
 
+    """InceptionV3 for small images (up to stems.SMALL_IMAGE_SIZE pixels a side), whose first convolutions
+    keep the resolution.
+    """
     def __init__(self, channel, num_classes, record_embedding=False, no_grad=False):
+        """Build the network for images with this many channels, with num_classes outputs."""
         super().__init__()
         self.name = 'incpetion_v3'
         self.Conv2d_1a_3x3 = BasicConv2d(channel, 32, kernel_size=3, padding=3 if channel == 1 else 1)
@@ -275,9 +299,11 @@ class InceptionV3_32x32(nn.Module):
         self.no_grad = no_grad
 
     def get_last_layer(self):
+        """Return the classifier."""
         return self.linear
 
     def forward(self, x):
+        """Return the logits of a batch."""
         with torch.set_grad_enabled(not self.no_grad):
             # 32 -> 30
             x = self.Conv2d_1a_3x3(x)
@@ -329,6 +355,7 @@ class InceptionV3_32x32(nn.Module):
         return x
     
     def feature(self, x):
+        """Return the pooled features that the classifier reads, without gradients."""
         with torch.no_grad():
             # 32 -> 30
             x = self.Conv2d_1a_3x3(x)
@@ -379,8 +406,10 @@ class InceptionV3_32x32(nn.Module):
 
 
 class InceptionV3_224x224(inception.Inception3):
+    """InceptionV3 for 224x224 images: torchvision's network."""
     def __init__(self, channel: int, num_classes: int, record_embedding: bool = False,
                  no_grad: bool = False, **kwargs):
+        """Build the network for images with this many channels, with num_classes outputs."""
         super().__init__(num_classes=num_classes, **kwargs)
         self.name = 'incpetion_v3'
         self.embedding_recorder = EmbeddingRecorder(record_embedding)
@@ -389,9 +418,11 @@ class InceptionV3_224x224(inception.Inception3):
         self.no_grad = no_grad
 
     def get_last_layer(self):
+        """Return the classifier."""
         return self.fc
 
     def _forward(self, x):
+        """Return the logits of a batch."""
         with torch.set_grad_enabled(not self.no_grad):
             # N x 3 x 299 x 299
             x = self.Conv2d_1a_3x3(x)
@@ -448,6 +479,7 @@ class InceptionV3_224x224(inception.Inception3):
             return x, aux
         
     def feature(self, x):
+        """Return the pooled features that the classifier reads, without gradients."""
         with torch.no_grad():
             # N x 3 x 299 x 299
             x = self.Conv2d_1a_3x3(x)
@@ -502,6 +534,9 @@ class InceptionV3_224x224(inception.Inception3):
 
 def InceptionV3(channel: int, num_classes: int, im_size, record_embedding: bool = False, no_grad: bool = False,
                 pretrained: bool = False):
+    """Return an InceptionV3 for images of this size: the small-image network up to stems.SMALL_IMAGE_SIZE
+    pixels a side, torchvision's for 224x224 (with ImageNet weights if pretrained).
+    """
     if pretrained:
         if im_size[0] != 224 or im_size[1] != 224:
             raise NotImplementedError("torchvison pretrained models only accept inputs with size of 224*224")
@@ -516,14 +551,14 @@ def InceptionV3(channel: int, num_classes: int, im_size, record_embedding: bool 
         if num_classes != 1000:
             net.fc = nn.Linear(net.fc.in_features, num_classes)
 
+    elif is_small_image(im_size):
+        net = InceptionV3_32x32(channel=channel, num_classes=num_classes, record_embedding=record_embedding,
+                                no_grad=no_grad)
     elif im_size[0] == 224 and im_size[1] == 224:
         net = InceptionV3_224x224(channel=channel, num_classes=num_classes, record_embedding=record_embedding,
                                   no_grad=no_grad)
-    elif (channel == 1 and im_size[0] == 28 and im_size[1] == 28) or (
-            channel == 3 and im_size[0] == 32 and im_size[1] == 32):
-        net = InceptionV3_32x32(channel=channel, num_classes=num_classes, record_embedding=record_embedding,
-                                no_grad=no_grad)
     else:
-        raise NotImplementedError("Network Architecture for current dataset has not been implemented.")
+        raise NotImplementedError(f"InceptionV3 takes images of at most 64 pixels a side, or of 224x224, not "
+                                  f"{tuple(im_size)}.")
 
     return net

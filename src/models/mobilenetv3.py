@@ -1,8 +1,10 @@
+"""MobileNetV3 small and large (Howard et al., ICCV 2019), for small images and for 224x224 ones."""
 import torch
 import torch.nn as nn
 from torch import set_grad_enabled, flatten, Tensor
 from torchvision.models import mobilenetv3
 from .utils import EmbeddingRecorder
+from .stems import is_small_image
 import math
 
 '''MobileNetV3 in PyTorch.
@@ -30,25 +32,33 @@ def _make_divisible(v, divisor, min_value=None):
 
 
 class h_sigmoid(nn.Module):
+    """The hard sigmoid, ReLU6(x + 3) / 6."""
     def __init__(self, inplace=False):
+        """Build the module."""
         super(h_sigmoid, self).__init__()
         self.relu = nn.ReLU6(inplace=inplace)
 
     def forward(self, x):
+        """Return the output of the module."""
         return self.relu(x + 3) / 6
 
 
 class h_swish(nn.Module):
+    """The hard swish, x times the hard sigmoid of x."""
     def __init__(self, inplace=False):
+        """Build the module."""
         super(h_swish, self).__init__()
         self.sigmoid = h_sigmoid(inplace=inplace)
 
     def forward(self, x):
+        """Return the output of the module."""
         return x * self.sigmoid(x)
 
 
 class SELayer(nn.Module):
+    """Squeeze-and-excitation: each channel scaled by a weight computed from the average of all channels."""
     def __init__(self, channel, reduction=4):
+        """Build the layer for this many channels, with a hidden layer reduction times smaller."""
         super(SELayer, self).__init__()
         self.avg_pool = nn.AdaptiveAvgPool2d(1)
         self.fc = nn.Sequential(
@@ -59,6 +69,7 @@ class SELayer(nn.Module):
         )
 
     def forward(self, x):
+        """Return the output of the module."""
         b, c, _, _ = x.size()
         y = self.avg_pool(x).view(b, c)
         y = self.fc(y).view(b, c, 1, 1)
@@ -66,6 +77,7 @@ class SELayer(nn.Module):
 
 
 def conv_3x3_bn(inp, oup, stride, padding=1):
+    """Return a 3x3 convolution, batch normalization and hard swish."""
     return nn.Sequential(
         nn.Conv2d(inp, oup, 3, stride, padding, bias=False),
         nn.BatchNorm2d(oup),
@@ -74,6 +86,7 @@ def conv_3x3_bn(inp, oup, stride, padding=1):
 
 
 def conv_1x1_bn(inp, oup):
+    """Return a 1x1 convolution, batch normalization and hard swish."""
     return nn.Sequential(
         nn.Conv2d(inp, oup, 1, 1, 0, bias=False),
         nn.BatchNorm2d(oup),
@@ -82,7 +95,9 @@ def conv_1x1_bn(inp, oup):
 
 
 class InvertedResidual(nn.Module):
+    """The inverted residual block of MobileNetV3, with optional squeeze-and-excitation."""
     def __init__(self, inp, hidden_dim, oup, kernel_size, stride, use_se, use_hs):
+        """Build the block from inp to oup channels, expanded to hidden_dim inside."""
         super(InvertedResidual, self).__init__()
         assert stride in [1, 2]
 
@@ -118,6 +133,7 @@ class InvertedResidual(nn.Module):
             )
 
     def forward(self, x):
+        """Return the output of the module."""
         if self.identity:
             return x + self.conv(x)
         else:
@@ -125,8 +141,10 @@ class InvertedResidual(nn.Module):
 
 
 class MobileNetV3_32x32(nn.Module):
+    """MobileNetV3 for small images (up to stems.SMALL_IMAGE_SIZE pixels a side)."""
     def __init__(self, cfgs, mode, channel=3, num_classes=1000, record_embedding=False,
                 no_grad=False, width_mult=1.):
+        """Build the network of the block configurations cfgs, small or large by mode."""
         super(MobileNetV3_32x32, self).__init__()
         self.name = "mobile_small" if mode == 'mobilenet_v3_small' else 'mobile_large'
         # setting of inverted residual blocks
@@ -164,6 +182,7 @@ class MobileNetV3_32x32(nn.Module):
         self._initialize_weights()
 
     def forward(self, x):
+        """Return the logits of a batch."""
         with set_grad_enabled(not self.no_grad):
             x = self.features(x)
             x = self.conv(x)
@@ -173,6 +192,7 @@ class MobileNetV3_32x32(nn.Module):
             return x
     
     def feature(self, x: Tensor) -> Tensor:
+        """Return the pooled features that the classifier reads, without gradients."""
         with torch.no_grad():
             x = self.features(x)
             x = self.conv(x)
@@ -181,6 +201,7 @@ class MobileNetV3_32x32(nn.Module):
         return x
 
     def _initialize_weights(self):
+        """Initialize the weights as the original implementation does."""
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 n = m.kernel_size[0] * m.kernel_size[1] * m.out_channels
@@ -195,12 +216,15 @@ class MobileNetV3_32x32(nn.Module):
                 m.bias.data.zero_()
 
     def get_last_layer(self):
+        """Return the classifier."""
         return self.classifier[-1]
 
 
 class MobileNetV3_224x224(mobilenetv3.MobileNetV3):
+    """MobileNetV3 for 224x224 images: torchvision's network."""
     def __init__(self, inverted_residual_setting, last_channel,
                  channel=3, num_classes=1000, record_embedding=False, no_grad=False, **kwargs):
+        """Build the network for images with this many channels, with num_classes outputs."""
         super(MobileNetV3_224x224, self).__init__(inverted_residual_setting, last_channel,
                                                   num_classes=num_classes, **kwargs)
 
@@ -213,9 +237,11 @@ class MobileNetV3_224x224(mobilenetv3.MobileNetV3):
         self.no_grad = no_grad
 
     def get_last_layer(self):
+        """Return the classifier."""
         return self.fc
 
     def _forward_impl(self, x: Tensor) -> Tensor:
+        """Return the logits of a batch."""
         with set_grad_enabled(not self.no_grad):
             x = self.features(x)
             x = self.avgpool(x)
@@ -224,6 +250,7 @@ class MobileNetV3_224x224(mobilenetv3.MobileNetV3):
             return x
     
     def feature(self, x: Tensor) -> Tensor:
+        """Return the pooled features that the classifier reads, without gradients."""
         with torch.no_grad():
             x = self.features(x)
             x = self.avgpool(x)
@@ -234,6 +261,9 @@ class MobileNetV3_224x224(mobilenetv3.MobileNetV3):
 def MobileNetV3(arch: str, channel: int, num_classes: int, im_size, record_embedding: bool = False,
                 no_grad: bool = False,
                 pretrained: bool = False, **kwargs):
+    """Return the MobileNetV3 arch for images of this size: the small-image network up to
+    stems.SMALL_IMAGE_SIZE pixels a side, torchvision's for 224x224 (with ImageNet weights if pretrained).
+    """
     arch = arch.lower()
     if pretrained:
         if channel != 3:
@@ -260,8 +290,7 @@ def MobileNetV3(arch: str, channel: int, num_classes: int, im_size, record_embed
                                   channel=channel, num_classes=num_classes, record_embedding=record_embedding,
                                   no_grad=no_grad, **kwargs)
 
-    elif (channel == 1 and im_size[0] == 28 and im_size[1] == 28) or (
-            channel == 3 and im_size[0] == 32 and im_size[1] == 32):
+    elif is_small_image(im_size):
         if arch == "mobilenet_v3_large":
             cfgs = [
                 # k, t, c, SE, HS, s
@@ -303,17 +332,20 @@ def MobileNetV3(arch: str, channel: int, num_classes: int, im_size, record_embed
         else:
             raise ValueError("Model architecture not found.")
     else:
-        raise NotImplementedError("Network Architecture for current dataset has not been implemented.")
+        raise NotImplementedError(f"MobileNetV3 takes images of at most 64 pixels a side, or of 224x224, not "
+                                  f"{tuple(im_size)}.")
     return net
 
 
 def MobileNetV3Large(channel: int, num_classes: int, im_size, record_embedding: bool = False, no_grad: bool = False,
                      pretrained: bool = False, **kwargs):
+    """Return a large MobileNetV3 for images of this size."""
     return MobileNetV3("mobilenet_v3_large", channel, num_classes, im_size, record_embedding, no_grad,
                        pretrained, **kwargs)
 
 
 def MobileNetV3Small(channel: int, num_classes: int, im_size, record_embedding: bool = False, no_grad: bool = False,
                      pretrained: bool = False, **kwargs):
+    """Return a small MobileNetV3 for images of this size."""
     return MobileNetV3("mobilenet_v3_small", channel, num_classes, im_size, record_embedding, no_grad,
                        pretrained, **kwargs)

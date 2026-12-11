@@ -27,6 +27,7 @@ def merge_last(x, n_dims):
 class MultiHeadedSelfAttention(nn.Module):
     """Multi-Headed Dot Product Attention"""
     def __init__(self, dim, num_heads, dropout):
+        """Build the attention of num_heads heads over embeddings of size dim."""
         super().__init__()
         self.proj_q = nn.Linear(dim, dim)
         self.proj_k = nn.Linear(dim, dim)
@@ -61,11 +62,13 @@ class MultiHeadedSelfAttention(nn.Module):
 class PositionWiseFeedForward(nn.Module):
     """FeedForward Neural Networks for each position"""
     def __init__(self, dim, ff_dim):
+        """Build the two linear layers, of hidden size ff_dim."""
         super().__init__()
         self.fc1 = nn.Linear(dim, ff_dim)
         self.fc2 = nn.Linear(ff_dim, dim)
 
     def forward(self, x):
+        """Return the output of the module."""
         # (B, S, D) -> (B, S, D_ff) -> (B, S, D)
         return self.fc2(F.gelu(self.fc1(x)))
 
@@ -73,6 +76,7 @@ class PositionWiseFeedForward(nn.Module):
 class Block(nn.Module):
     """Transformer Block"""
     def __init__(self, dim, num_heads, ff_dim, dropout):
+        """Build the block: attention and feed-forward, each with layer normalization and dropout."""
         super().__init__()
         self.attn = MultiHeadedSelfAttention(dim, num_heads, dropout)
         self.proj = nn.Linear(dim, dim)
@@ -82,6 +86,7 @@ class Block(nn.Module):
         self.drop = nn.Dropout(dropout)
 
     def forward(self, x, mask):
+        """Return the output of the module."""
         h = self.drop(self.proj(self.attn(self.norm1(x), mask)))
         x = x + h
         h = self.drop(self.pwff(self.norm2(x)))
@@ -92,11 +97,13 @@ class Block(nn.Module):
 class Transformer(nn.Module):
     """Transformer with Self-Attentive Blocks"""
     def __init__(self, num_layers, dim, num_heads, ff_dim, dropout):
+        """Build num_layers blocks."""
         super().__init__()
         self.blocks = nn.ModuleList([
             Block(dim, num_heads, ff_dim, dropout) for _ in range(num_layers)])
 
     def forward(self, x, mask=None):
+        """Return the output of the module."""
         for block in self.blocks:
             x = block(x, mask)
         return x

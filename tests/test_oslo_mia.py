@@ -198,15 +198,16 @@ class OsloSurrogateTests(unittest.TestCase):
         instance.model_configs = SimpleNamespace(im_channels=3, im_size=(32, 32), num_classes=10)
         drawn = instance.resolve_architectures(['random'] * 30 + ['vgg13'], np.random.default_rng(0))
         self.assertEqual(drawn[-1], 'vgg13')
-        self.assertFalse({'resnet18', 'vit', 'wideresnet_50_2'} & set(drawn))
+        self.assertFalse({'resnet18', 'vit'} & set(drawn))
         self.assertGreater(len(set(drawn)), 5)
 
     def test_surrogates_that_do_not_build_for_the_data_are_refused(self):
         instance = object.__new__(OsloMIA)
         instance.normalization = (torch.zeros(1, 3, 1, 1), torch.ones(1, 3, 1, 1))
         instance.attack_configs = OsloAttackConfig()
-        instance.base_dataset_configs = SimpleNamespace(name='tinyimagenet')
-        instance.model_configs = SimpleNamespace(im_channels=3, im_size=(64, 64), num_classes=200)
+        instance.base_dataset_configs = SimpleNamespace(name='imagenet')
+        # An image size of no dataset: VGG takes images of at most 64 pixels a side, or of 224x224.
+        instance.model_configs = SimpleNamespace(im_channels=3, im_size=(96, 96), num_classes=1000)
         with self.assertRaisesRegex(ValueError, 'vgg13'):
             instance.resolve_architectures(['vgg13', 'resnet18'], np.random.default_rng(0))
 

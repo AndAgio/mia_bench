@@ -49,6 +49,7 @@ def get_l32_config():
     return config
 
 def drop_head_variant(config):
+    """Return the configuration without the representation layer before the head."""
     config.update(dict(representation_size=None))
     return config
 
