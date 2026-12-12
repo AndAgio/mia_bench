@@ -1,0 +1,8 @@
+#!/bin/sh
+# Before each commit that changes src/, check that every change of the code has its version decided
+# (docs/guide/reuse.md, "Adding or changing a method"). It checks the files as they are in the working folder.
+# Enable the hooks of this folder once per clone: git config core.hooksPath .githooks
+# Skip the check for one commit: git commit --no-verify
+cd "$(git rev-parse --show-toplevel)" || exit 1
+git diff --cached --name-only | grep -q '^src/' || exit 0
+exec python3 tests/test_versions.py

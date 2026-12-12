@@ -13,6 +13,7 @@ from src.utils.configs import get_hash_from_settings, generate_configs_from_sett
 from src.mia.defenses import get_defender_class
 from src.mia.attacks import get_attacker_class
 from src.trainer.train_manager import TrainManager
+from src.utils.locks import FileLock
 
 
 def resolve_device(device):
@@ -168,7 +169,20 @@ def main(attack_only: bool = False):
     experiment_configs, exp_out_folder = setup_configs_and_folder_from_settings(settings)
     if attack_only:
         experiment_configs.defender.train.reuse_only = True
+    # One run of an experiment at a time: another would write the same logs and results. Under DDP, the job's first
+    # process holds the lock for the job.
+    lock = FileLock(os.path.join(exp_out_folder, 'experiment.lock'))
+    if int(os.environ.get('RANK', 0)) == 0 and not lock.try_acquire():
+        raise SystemExit(f'Another run ({lock.holder()}) is running this experiment, in {exp_out_folder}: this one '
+                         f'stops. Its results will be there when it ends.')
+    try:
+        run_experiment(settings, experiment_configs, exp_out_folder)
+    finally:
+        lock.release()
 
+
+def run_experiment(settings, experiment_configs, exp_out_folder):
+    """Train or reuse the defender, defend it, attack it, and write the results to the experiment's folder."""
     defender_class = get_defender_class(settings.defender_mode)
     defender = defender_class(defender_configs=experiment_configs.defender)
     attacker_class = get_attacker_class(settings.attacker_mode)

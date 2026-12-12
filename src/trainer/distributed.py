@@ -62,3 +62,11 @@ def ddp_barrier() -> None:
     """Wait for every DDP rank; nothing outside DDP."""
     if ddp_ready():
         dist.barrier()
+
+def ddp_broadcast_flag(flag: bool, device: torch.device) -> bool:
+    """Return rank 0's flag on every rank; outside DDP, the flag itself."""
+    if not ddp_ready():
+        return flag
+    tensor = torch.tensor([int(flag)], device=device)
+    dist.broadcast(tensor, src=0)
+    return bool(tensor.item())

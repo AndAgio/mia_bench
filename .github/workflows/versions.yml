@@ -1,0 +1,18 @@
+# Every pull request into main, and every push to it, must have the version of each changed method decided
+# (docs/guide/reuse.md, "Adding or changing a method"). Make the check required in the branch protection of main.
+name: Versions
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+jobs:
+  check:
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@v4"
+      - uses: "actions/setup-python@v5"
+        with:
+          python-version: "3.13"
+      - name: Check that every change of the code has its version decided
+        run: python tests/test_versions.py

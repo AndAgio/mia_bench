@@ -2,6 +2,8 @@
 (docs/guide/reuse.md)."""
 import os
 import copy
+import contextlib
+import time
 from typing import Tuple, Union, Callable, Any, Optional
 import random
 import torch
@@ -21,8 +23,9 @@ from src.utils import convert_to_hms
 from src.trainer.stats_tracker import TrainStats, EpochStats, StageSummary
 from src.trainer.checkpoints import CheckpointManager
 from src.trainer.metrics import get_performance_metric_func
-from src.trainer.distributed import maybe_init_ddp, is_rank0, ddp_barrier, maybe_cleanup_ddp
+from src.trainer.distributed import maybe_init_ddp, is_rank0, ddp_barrier, maybe_cleanup_ddp, ddp_broadcast_flag
 from src.utils.log import Loggable, MyLogger
+from src.utils import locks
 
 
 # Default radius of the weight perturbation: the CIFAR-10 values of SAM (Foret et al., 2021) and of ASAM (Kwon et al.,
@@ -448,7 +451,40 @@ class TrainManager(Loggable):
                                             sync_mps=True)
 
     def train(self, extra_configs: dict[str, Any] = None, return_best_model: bool = True, return_last_model: bool = False, return_stats: bool = False):
-        """Train for the configured epochs, resuming if possible, and return the best and/or last model."""
+        """Train for the configured epochs, or reuse or continue an earlier training of the folder, and return the best
+        and/or last model.
+
+        The training holds the lock of its folder throughout: a job that trains the same model at the same time waits
+        for it, then finds the finished training and reuses it.
+        """
+        with self.training_lock():
+            return self.run_training(extra_configs=extra_configs, return_best_model=return_best_model,
+                                     return_last_model=return_last_model, return_stats=return_stats)
+
+    @contextlib.contextmanager
+    def training_lock(self):
+        """Hold the lock of this training's folder, waiting while another job holds it.
+
+        Under DDP, rank 0 takes the lock for its job and tells the other ranks when it has it, in a broadcast at each
+        attempt: a single barrier would time out during a long wait.
+        """
+        lock = locks.FileLock(os.path.join(self.resume_folder, 'training.lock'))
+        rank0 = is_rank0()
+        waiting = False
+        while not ddp_broadcast_flag(rank0 and lock.try_acquire(), device=self.device):
+            if rank0 and not waiting:
+                self.logger.print_it(f'Another run ({lock.holder()}) is training {self.name} in {self.resume_folder}: '
+                                     f'waiting for it to finish.')
+                waiting = True
+            time.sleep(locks.POLL_SECONDS)
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def run_training(self, extra_configs: dict[str, Any] = None, return_best_model: bool = True,
+                     return_last_model: bool = False, return_stats: bool = False):
+        """Do the work of train, which holds the folder's lock around it."""
         self.extra_configs = extra_configs
         
 

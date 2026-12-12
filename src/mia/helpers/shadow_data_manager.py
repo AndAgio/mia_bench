@@ -13,6 +13,7 @@ from src.mia.helpers.auditing_data_manager import AuditingDatasetManager
 from src.mia.helpers.calibration_data_manager import CalibrationDatasetManager
 from src.utils.configs import ShadowDataConfigs
 from src.utils.log import Loggable, MyLogger
+from src.utils.locks import FileLock, replace_atomically
 from src.utils.variables import PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS
 
 MAX_SHADOW_DATASETS = 100
@@ -89,9 +90,19 @@ class ShadowDatasetsManager(Loggable):
         self.logger.print_it('Sampling of {} shadow datasets completed in {:.3f} seconds'.format(self.n_shadow_datasets, stop-start))
 
     def sample(self):
-        """Load the shadow datasets stored in the cache folder, or sample them, and store them there if it is set."""
-        shadow_datasets_path = (None if self.cache_folder is None
-                                else os.path.join(self.cache_folder, "shadow_datasets_map.pt"))
+        """Load the shadow datasets stored in the cache folder, or sample them, and store them there if it is set.
+
+        The cache folder's lock is held meanwhile, so that jobs that start at the same time sample them once.
+        """
+        if self.cache_folder is None:
+            self.load_or_sample(shadow_datasets_path=None)
+            return
+        with FileLock(os.path.join(self.cache_folder, 'shadow_datasets_map.lock')):
+            self.load_or_sample(shadow_datasets_path=os.path.join(self.cache_folder, 'shadow_datasets_map.pt'))
+
+    def load_or_sample(self, shadow_datasets_path: Optional[str]):
+        """Load the shadow datasets from the file at shadow_datasets_path if it exists, or sample them and store them
+        there (with no path, sample them only)."""
         if shadow_datasets_path is not None and os.path.exists(shadow_datasets_path):
             self.logger.print_it(f"Loading the shadow datasets stored in {shadow_datasets_path}...")
             self.shadow_datasets_map = torch.load(shadow_datasets_path)
@@ -102,8 +113,7 @@ class ShadowDatasetsManager(Loggable):
         self.logger.print_it("Sampling the shadow datasets...")
         self._sample()
         if shadow_datasets_path is not None:
-            os.makedirs(self.cache_folder, exist_ok=True)
-            torch.save(self.shadow_datasets_map, shadow_datasets_path)
+            replace_atomically(shadow_datasets_path, lambda path: torch.save(self.shadow_datasets_map, path))
             self.logger.print_it(f"Shadow datasets map sampled and stored successfully to {shadow_datasets_path}!")
 
     def _sample(self):

@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 from src.utils.configs import generate_configs_from_settings, run_key_settings
+from src.utils.locks import replace_atomically
 from src.utils.training_defaults import apply_training_defaults
 from .variables import QUANTILE_DEFAULT_VAL_SPLIT, QUANTILE_TAIL_HIGH, QUANTILE_TAIL_LEVELS, QUANTILE_TAIL_LOW
 from .variables import BOUNDARY_N_QUERIES, QEBA_REDUCTION_FACTOR
@@ -625,8 +626,9 @@ def setup_configs_and_folder_from_settings(settings, sides=('defender', 'attacke
                 out_folder = settings.out_folder / f"{side}s" / keys[side]
                 os.makedirs(out_folder, exist_ok=True)
                 settings_file = out_folder/'settings.json'
-                with open(settings_file, 'w') as f:
-                        json.dump(key_settings[side], f, indent=4)
+                text = json.dumps(key_settings[side], indent=4)
+                # Jobs with the same key that run at once write the same file: each replaces it whole.
+                replace_atomically(str(settings_file), lambda path: pathlib.Path(path).write_text(text))
                 print(f"{side.capitalize()} settings saved to {settings_file}")
         experiment_out_folder = settings.out_folder / "experiments" / keys['experiment']
         return experiment_configs, experiment_out_folder
