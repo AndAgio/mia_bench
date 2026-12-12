@@ -11,7 +11,7 @@ This repository provides a **modular, scalable, and state‑of‑the‑art frame
 - **Support for modern optimizers**: SAM, ESAM, WSAM, LookSAM and F-SAM, each also with ASAM's adaptive perturbation
 - **Highly modular attack design** through attacker, defender, and shadow managers
 - **Fast experimentation** with optimized shadow‑model training
-- **Distributed training and Apple Silicon support**
+- **CUDA and Apple Silicon support**
 - **Easy experiment resuming and organized outputs**
 - **Built‑in privacy metrics** such as AUC and TPR@FPR
 
@@ -290,7 +290,7 @@ python tests/smoke_test_all.py --preset edge --device 0 \
 
 Passing these cases provides regression coverage, not proof that no bugs exist. The
 default edge matrix uses CIFAR-10 and ResNet-18; it is not an exhaustive sweep of
-datasets, architectures, distributed training or attack-defense pairings.
+datasets, architectures or attack-defense pairings.
 
 The default `smoke` preset runs **54 cases: 36 distinct attack modes and 18 defense
 configurations (including vanilla)**. It uses CIFAR-10, ResNet-18, one seed, 400 merged
@@ -557,10 +557,6 @@ Two cases we observed (ResNet-18, 5,000 CIFAR-10 training images, one seed):
   `--defender_esam_gamma 1` to turn it off.
 - LookSAM with the paper's `looksam_alpha` of 0.7 barely trained (35–40% train accuracy
   after 12 epochs), while 0.3 behaved closest to SAM.
-
-ESAM's stochastic weight perturbation (`esam_beta` below 1) leaves some parameters out of
-a backward pass, which has not been tested with multi-GPU (DDP) training: pass
-`--defender_esam_beta 1` when training on several GPUs.
 
 ### Options and defaults
 The full CLI options and defaults can be found in [src/utils/settings.py](src/utils/settings.py), while the default folders and paths are in [src/utils/variables.py](src/utils/variables.py).

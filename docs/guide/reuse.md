@@ -10,7 +10,7 @@ them and loads them instead of training them again, whether it is `run.py`, `tra
 `--out_folder` holds three folders, each with one folder per run key:
 
 - `defenders/<key>/`: the target model's checkpoints, `resume_ckpts/<name>/last.pth` (the last epoch) and `best.pth`
-  (the epoch kept as the target), with the training's statistics.
+  (the epoch kept as the target), with the training's statistics, and `training.log`, the log of its training.
 - `attackers/<key>/`: the attacker's models (shadow models, surrogates, regression model) in the same layout, and
   the shadow datasets, `shadow_datasets_map.pt`.
 - `experiments/<key>/`: the logs and the results.
@@ -37,9 +37,8 @@ The seed enters every key: runs with `--seed 0` and `--seed 1` train and attack 
 leaves out the defense, with two exceptions: the defender's share of the data, which sets the attacker's samples, and,
 for OSLO, the target's architecture, which its surrogates leave out.
 
-No key includes the folders (`--out_folder`, `--datasets_folder`), the device or the number of GPUs (the batch size is
-the same on any number), `--retrain`, or the options of methods that the run does not use: a vanilla run with
-`--defender_dp_noise_multiplier 2` reuses the vanilla model.
+No key includes the folders (`--out_folder`, `--datasets_folder`), the device, `--retrain`, or the options of methods
+that the run does not use: a vanilla run with `--defender_dp_noise_multiplier 2` reuses the vanilla model.
 
 Each defense and each attack has a version number in its key, and so does the code that every run shares, so that a
 change in the code that alters what runs train makes them train again (see
@@ -48,7 +47,8 @@ change in the code that alters what runs train makes them train again (see
 ## When a model is reused
 
 - A training that reached its last epoch is reused. The log says so: "Found a finished training of vanilla_defender
-  (100 epochs) in ...: reusing it."
+  (100 epochs) in ...: reusing it.", and the run copies the training's log into its own logs (see
+  [Logs](results.md#logs)).
 - A training that stopped earlier, because the run was interrupted, continues from its last epoch.
 - `--retrain defender`, `--retrain attacker` or `--retrain all` trains those models again from scratch, and replaces
   the stored ones.
@@ -103,6 +103,21 @@ files:
 The locks are the operating system's locks on the `.lock` files, which stay in the folders and hold no lock once their
 job has ended. On a cluster, jobs on different nodes see each other's locks on NFS and GPFS, and on Lustre when it is
 mounted with the `flock` option.
+
+### Several GPUs
+
+A run trains on the device that `--device` names: `--device 0` is the first GPU, `--device 1` the second, and
+`--device cpu` the CPU; on a Mac, any value but `cpu` is its GPU (MPS). To use every GPU of a machine, run one job per
+GPU, with the same `--out_folder`:
+
+```bash
+python run.py --dataset cifar10 --defender_mode dp --attacker_mode lira --seed 0 --device 0 &
+python run.py --dataset cifar10 --defender_mode dp --attacker_mode lira --seed 1 --device 1 &
+wait
+```
+
+Jobs that share models, such as LiRA against two defenses, which share its shadow models, train each shared model
+once: one job trains it while the other waits, so only the rest of their work runs side by side.
 
 ## What every run computes again
 

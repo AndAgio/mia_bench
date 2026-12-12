@@ -58,9 +58,6 @@ Two cases we observed, with a ResNet-18 on 5,000 CIFAR-10 training images and on
 - LookSAM with the paper's `looksam_alpha` of 0.7 barely trained, with 35% to 40% train accuracy after 12 epochs,
   while 0.3 behaved closest to SAM.
 
-ESAM's stochastic weight perturbation (`esam_beta` below 1) leaves some parameters out of a backward pass, which has
-not been tested with training on several GPUs (`--distributed`): pass `--defender_esam_beta 1` there.
-
 ## Learning rate schedules
 
 `--defender_lr_sched` and `--attacker_lr_sched` set how the learning rate changes from epoch to epoch. Left unset,

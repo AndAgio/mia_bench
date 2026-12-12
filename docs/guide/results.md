@@ -12,10 +12,14 @@ outs/experiments/<experiment key>/
 │   ├── summary.csv                   the same, as a table
 │   └── membership_predictions.jsonl  one line per auditing sample
 └── logs/
-    ├── defender/defender.log
+    ├── defender/
+    │   ├── defender.log
+    │   └── vanilla_defender training.log   the training of a model that the run reused
     └── attacker/
         ├── attacker.log
-        └── attacker shadow 0/attacker shadow 0.log
+        └── attacker shadow 0/
+            ├── attacker shadow 0.log
+            └── shadow_0 training.log
 ```
 
 A later run of the same experiment replaces the results and adds to the logs.
@@ -89,5 +93,28 @@ run has a standard deviation of 0.
 ## Logs
 
 `defender.log` follows the target's training and its defense, `attacker.log` the attack, and each model that the
-attacker trains, such as a shadow model, has a log of its own. The console shows the same messages. A run that reuses
-a trained model says so in its log; the epochs of that training are in the log of the experiment that trained it.
+attacker trains, such as a shadow model, has a log of its own. The console shows the same messages.
+
+Each training also keeps a log of its own next to its checkpoints, `training.log` (see
+[Where a run writes](reuse.md#where-a-run-writes)), to which a training continued after an interruption adds its
+epochs. A run that reuses a trained model copies that log into its own logs, as `<model> training.log`, so that an
+experiment's folder holds the training of every model it used.
+
+An error that stops a run goes, with its traceback, to the console and to the log of the side that was running,
+`defender.log` or `attacker.log`. An error while the attacker trains one of its models also goes to that model's log
+and its `training.log`, and `attacker.log` names the model: "attacker shadow 7 stopped by RuntimeError; its log: ...".
+
+## Being told when a run ends
+
+A run can take hours. [Apprise](https://github.com/caronc/apprise) sends a message when it ends, to Telegram, email,
+Slack, ntfy or about a hundred other services, with no change to mia_bench:
+
+```bash
+pip install apprise
+python run.py --dataset cifar10 --defender_mode vanilla --attacker_mode lira; apprise -b "run.py ended: exit $?"
+```
+
+`$?` is the exit code of `run.py`: 0 when it finished, another value when it failed. Apprise reads where to send the
+message from `~/.config/apprise.conf`, one address per line, such as `tgram://<bot token>/<chat id>` for a Telegram
+bot or `mailto://<user>:<password>@gmail.com` for an email, so that the addresses stay out of the commands. On a
+cluster, Slurm can email instead: `#SBATCH --mail-type=END,FAIL` and `#SBATCH --mail-user=<address>`.
