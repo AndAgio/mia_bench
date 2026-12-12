@@ -15,7 +15,9 @@ them and loads them instead of training them again, whether it is `run.py`, `tra
   the shadow datasets, `shadow_datasets_map.pt`.
 - `experiments/<key>/`: the logs and the results.
 
-Each folder has a `settings.json` with the settings that its key hashes. A run prints its keys when it starts:
+Each folder has a `settings.json` with the settings that its key hashes, and `.lock` files that keep jobs running at
+the same time apart (see [Running jobs at the same time](#running-jobs-at-the-same-time)). A run prints its keys when
+it starts:
 
 ```text
 Defender hash: 309ab87b4c109fb0b4d6df8045b1addd
@@ -83,6 +85,25 @@ the same split every time. The rest of the run is that of `run.py`: the defense 
 their models then), the attacker trains its shadow models or reuses them, and the results go to the experiment's
 folder. `--retrain attacker` works as in `run.py`; `--retrain defender` and `--retrain all` are refused.
 
+## Running jobs at the same time
+
+Jobs that run at the same time can need the same models: ten LiRA jobs against ten defenses share the attacker's key,
+and so its shadow models. Each training holds a lock on its folder while it trains, so jobs never write the same
+files:
+
+- A job that needs a model that another job is training waits for it, then reuses it. The log says so: "Another run
+  (node12, process 4242) is training shadow_0 in ...: waiting for it to finish." The ten LiRA jobs train each shadow
+  model once.
+- A job that is killed, or reaches its time limit, releases its locks, and the next job that needs its model continues
+  the training from its last epoch.
+- Two runs of the same experiment, with the same experiment key, do not run at once: the second stops when it starts,
+  since it would write the same logs and results.
+- Give `--retrain` to one job only: each job that has it trains the model again.
+
+The locks are the operating system's locks on the `.lock` files, which stay in the folders and hold no lock once their
+job has ended. On a cluster, jobs on different nodes see each other's locks on NFS and GPFS, and on Lustre when it is
+mounted with the `flock` option.
+
 ## What every run computes again
 
 - The attack's queries to the target, its scores and the results.
@@ -95,19 +116,41 @@ folder. `--retrain attacker` works as in `run.py`; `--retrain defender` and `--r
 
 A new defense or attack needs nothing for its runs to be reused: its settings enter the keys through its configs. Its
 class has a version, 1 by default (the `version` attribute of `BaseDefender` and `BaseMIA`), and the code that every
-run uses, such as the data split or the training loop, has `SHARED_CODE_VERSION` in `src/utils/variables.py`.
+run uses, such as the data split, the training loop or the models, has `SHARED_CODE_VERSION` in
+`src/utils/variables.py`.
 
-Before committing a change, ask whether a run with the same settings would give other results. If so, raise the
-version of the method, or `SHARED_CODE_VERSION`, so that later runs train again in new folders instead of reusing
-models of the old code:
+When you change the code, ask whether the change alters what runs store and later runs reuse: the trained models (the
+target, the shadow models, the surrogates) and the shadow datasets. If so, raise the version of the method, or
+`SHARED_CODE_VERSION`, so that later runs train again in new folders instead of reusing models of the old code:
 
-- Raise it for a bug fix or a new formula that changes the trained models, the scores or the decisions, a value
-  written in the method's code, or a different order of random draws.
-- Keep it for renaming, comments and docstrings, logging, and speed-ups that give the same outputs.
+- Raise it for a change in how the method trains its models or picks their data: a bug fix, a new formula or loss, a
+  value written in its code, a different order of random draws.
+- Keep it for changes that leave the stored models as they were: to the scores, the decision rules and the results,
+  which every run computes again; renaming, comments, docstrings and logging; speed-ups that train the same models.
 
 A new option needs no version: it enters the key by itself, so the method's runs train again. A paper value that the
 configs fill in, such as AdvReg's λ for the dataset, enters the key as a value too, so changing its table is enough.
 The folders of the old version stay where they are, and can be deleted.
+
+### The version check
+
+`tests/test_versions.py` makes sure that the question is asked. It keeps a fingerprint of each method's code (its
+module and the method modules it imports) and of the shared code in `tests/version_fingerprints.json`, with the
+version each was taken at; a fingerprint ignores comments, docstrings and formatting. When the code changes and its
+version does not, the check fails, names the methods and the files, and asks to decide:
+
+- The change alters what runs store: raise the version, then run `python tests/test_versions.py --update`.
+- It does not: run `python tests/test_versions.py --update`.
+
+Commit `tests/version_fingerprints.json` with the change. The check runs with the tests, on every pull request into
+`main`, and before each commit that changes `src/` once the repository's hooks are enabled:
+
+```bash
+git config core.hooksPath .githooks   # once per clone
+```
+
+Two branches that raise the same version separately write different fingerprints on the same line of the file, so
+their merge conflicts there: raise the version once more.
 
 ## Parameters
 

@@ -9,7 +9,7 @@ defense. To install it and run a first experiment, see the [README](https://gith
 - [Models](guide/models.md): the architectures, the image sizes they take, and adding one
 - [Optimizers and schedules](guide/optimizers.md): the sharpness-aware optimizers, their settings, and the learning
   rate schedules
-- [Reusing trained models](guide/reuse.md): where runs store their models, the run keys, `--retrain`, and attacking a trained defender
+- [Reusing trained models](guide/reuse.md): where runs store their models, the run keys, `--retrain`, attacking a trained defender, jobs running at the same time, and the version check
 - [Defenses](defenses/index.md)
 - [Attacks](attacks/index.md), and the [decision rules](attacks/decision_rules.md) that turn their scores into
   decisions, by default the same for every attack or, with `--decision_rule attack`, as in each attack's paper
