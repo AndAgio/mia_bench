@@ -530,7 +530,7 @@ write_generated('quantile_parameters.md', quantile_parameters())
 
 
 def option_matches(dest: str, prefix: str) -> bool:
-    # A prefix ending with '$' is a whole option name: 'resume$' takes --resume but not --resume_ckpts_folder.
+    # A prefix ending with '$' is a whole option name: 'seed$' takes --seed, and no other option that begins with seed.
     return dest == prefix[:-1] if prefix.endswith('$') else dest.startswith(prefix)
 
 

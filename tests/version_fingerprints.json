@@ -26,7 +26,7 @@
   "UnsupervisedBoundaryMIA": {"version": 1, "fingerprint": "86d1e6fe73c93df5"},
   "WeightedSmoothingDefender": {"version": 1, "fingerprint": "30ba10ca428fcb7f"},
   "Yoqo": {"version": 1, "fingerprint": "bae93b054938fb17"},
-  "shared code": {"version": 1, "fingerprint": "190ea0f38bcc2bfe"}
+  "shared code": {"version": 1, "fingerprint": "fbfe82609b506258"}
 },
 "files": {
   "src/data/__init__.py": "10bb5f0f93e1522f",
@@ -124,13 +124,12 @@
   "src/trainer/metrics.py": "e11cff83d97760b0",
   "src/trainer/stats_tracker.py": "5f1f9b70b37ed65c",
   "src/trainer/train_manager.py": "dc8bba9f318c951f",
-  "src/utils/__init__.py": "bebe581fd8e3e94e",
+  "src/utils/__init__.py": "8d813d670f39c8ec",
   "src/utils/configs.py": "6004e2698ae09928",
   "src/utils/locks.py": "d7a0fc3f1757cace",
   "src/utils/multi_gpu.py": "a1e0145cc3bd7ac9",
-  "src/utils/telegram.py": "67b16957721a5b4f",
   "src/utils/training_defaults.py": "e9161140e97c96e0",
-  "src/utils/variables.py": "b926e086265651bd",
+  "src/utils/variables.py": "605d5f01bc97fa3e",
   "src/utils/yaml.py": "a062d3f21f7a7773"
 }
 }

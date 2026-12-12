@@ -12,7 +12,7 @@ from .variables import (OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITEC
                         OSLO_PAPER_REPLACEMENT, OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD,
                         OSLO_GA_STEPS)
 from .variables import SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO
-from .variables import DECISION_RULES, DEFAULT_DATASETS_FOLDER, DEFAULT_LOG_FOLDER, DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOLDER, DEFAULT_METRICS_FOLDER, DEFAULT_OUT_FOLDER, DEFAULT_PLOTS_FOLDER
+from .variables import DECISION_RULES, DEFAULT_DATASETS_FOLDER, DEFAULT_OUT_FOLDER
 
 
 # Ends the help of the training options whose default depends on the dataset.
@@ -353,18 +353,11 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--datasets_folder', type=pathlib.Path, default=DEFAULT_DATASETS_FOLDER,
                                 help='Folder of the datasets, each in a folder of its own, downloaded there '
                                      'on first use')
-        parser.add_argument('--log_folder', type=pathlib.Path, default=DEFAULT_LOG_FOLDER)
-        parser.add_argument('--models_folder', type=pathlib.Path, default=DEFAULT_MODELS_FOLDER)
-        parser.add_argument('--resume_ckpts_folder', type=pathlib.Path, default=DEFAULT_RESUME_CKPTS_FOLDER)
-        parser.add_argument('--metrics_folder', type=pathlib.Path, default=DEFAULT_METRICS_FOLDER)
         parser.add_argument('--out_folder', type=pathlib.Path, default=DEFAULT_OUT_FOLDER,
-                                help="Folder of the runs' outputs: defenders, attackers and experiments, each with "
-                                     "one folder per run key, where later runs with the same settings find the "
-                                     "trained models")
-        parser.add_argument('--plots_folder', type=pathlib.Path, default=DEFAULT_PLOTS_FOLDER)
-        # parser.add_argument('--models_visualization_folder', type=pathlib.Path, default='models_graphviz')
+                                help="Folder of the runs' outputs: the defenders' and the attackers' trained models, "
+                                     "and each experiment's results and logs, each in a folder named by its run key, "
+                                     "where later runs with the same settings find them")
 
-        # parser.add_argument('--resume_ckpts_folder', type=str, default='resume_ckpts')
         parser.add_argument("--retrain", choices=['defender', 'attacker', 'all'], default=None,
                                 help="Train from scratch the defender's models, the attacker's, or all, even when "
                                      "a run with the same settings trained them already, and overwrite them. Unset: "

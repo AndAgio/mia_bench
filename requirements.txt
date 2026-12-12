@@ -10,6 +10,5 @@ matplotlib
 pillow
 requests
 PyYAML
-python-telegram-bot
 pydantic>=2,<3
 opacus==1.5.4
