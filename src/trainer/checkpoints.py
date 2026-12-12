@@ -9,7 +9,6 @@ from typing import Any, Dict, Optional, Tuple, List
 import torch
 import numpy as np
 from src.trainer.stats_tracker import TrainStats
-from src.trainer.distributed import get_ddp_info
 import copy
 
 
@@ -29,7 +28,7 @@ class CheckpointManager:
     the best epoch, each with the model, optimizer and scheduler states, the training stats and the random
     generators' states.
 
-    Writes are atomic (a temporary file, then a rename), and under DDP only rank 0 writes while the others wait.
+    Writes are atomic: a temporary file, then a rename.
     """
 
     CKPT_REGEX = re.compile(r"^epoch_(\d+)\.pth$")
@@ -52,24 +51,9 @@ class CheckpointManager:
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.map_location = 'cpu'
 
-        # DDP info
-        self._ddp_active, self._rank, self._world = get_ddp_info()
-
-    # ---------------------- helpers: DDP & RNG ----------------------
-    def _barrier(self) -> None:
-        """Wait for every DDP rank; nothing outside DDP."""
-        if self._ddp_active:
-            import torch.distributed as dist
-            dist.barrier()
-
-    def _is_master(self) -> bool:
-        """Return True if this process may write checkpoints (DDP rank guard)."""
-        if not self._ddp_active:
-            return True
-        return self._rank == 0
-
+    # ---------------------- helpers: model & RNG ----------------------
     def _unwrap_model(self) -> torch.nn.Module:
-        """Return the actual nn.Module under DDP/FSDP wrappers."""
+        """Return the module inside a wrapper that keeps it as .module, or else the model itself."""
         return getattr(self.model, "module", self.model)
 
     @staticmethod
@@ -175,13 +159,10 @@ class CheckpointManager:
             name: str,
             ckpt: Dict[str, Any],
             ):
-        """Save a checkpoint under name in the folder, from rank 0 only."""
-        self._barrier()
+        """Save a checkpoint under name in the folder."""
         ckpt_path = self.checkpoint_dir/name
-        if self._is_master():
-            self._atomic_save(ckpt, ckpt_path)
-            self.logger.print_it(f"[CheckpointManager] Saved checkpoint at {ckpt_path}")
-        self._barrier()
+        self._atomic_save(ckpt, ckpt_path)
+        self.logger.print_it(f"[CheckpointManager] Saved checkpoint at {ckpt_path}")
 
     # ---------------------- load/apply ----------------------
     def load(self, path: Path) -> Dict[str, Any]:
@@ -227,28 +208,10 @@ class CheckpointManager:
     def clear(self) -> None:
         """Delete the folder's checkpoints, before a training from scratch, so that none of an older training is
         left to be mistaken for the new one's."""
-        self._barrier()
-        if self._is_master():
-            for p in self.checkpoint_dir.iterdir():
-                if p.is_file() and (p.name in ('last.pth', 'best.pth') or self.CKPT_REGEX.match(p.name)
-                                    or p.name.endswith('.pth.tmp')):
-                    p.unlink()
-        self._barrier()
-
-    # ---------------------- broadcast helpers ----------------------
-    def _broadcast_path_from_master(self, chosen_path: Optional[Path]) -> Optional[Path]:
-        """
-        In DDP, broadcast the string path from save_on_rank to all ranks.
-        For non-DDP, return chosen_path unchanged.
-        """
-        if not self._ddp_active:
-            return chosen_path
-
-        import torch.distributed as dist
-        obj_list = [str(chosen_path) if chosen_path is not None else ""]
-        dist.broadcast_object_list(obj_list, src=self.save_on_rank if self.save_on_rank >= 0 else 0)
-        s = obj_list[0]
-        return Path(s) if s else None
+        for p in self.checkpoint_dir.iterdir():
+            if p.is_file() and (p.name in ('last.pth', 'best.pth') or self.CKPT_REGEX.match(p.name)
+                                or p.name.endswith('.pth.tmp')):
+                p.unlink()
 
     # ---------------------- resume ----------------------
     def resume(
@@ -256,39 +219,24 @@ class CheckpointManager:
         path: Optional[Path] = None,
         latest: bool = True,
     ) -> Dict[str, Any]:
-        """
-        Resume training consistently across all ranks:
-        - master rank decides checkpoint (explicit path or auto-latest),
-        - path is broadcast to all ranks,
-        - all ranks load/apply, restore RNG,
-        - TrainStats rehydrated and total timer resumed.
-        Returns: {'start_epoch', 'best', 'path'}
-        """
+        """Load the checkpoint at path, or else the latest one of the folder, into the model, optimizer and
+        scheduler, restore the random generators' states, and return the checkpoint; None if there is none."""
         chosen_path: Optional[Path] = None
-
-        # Master decides the path
-        if self._is_master():
-            if path is not None:
-                chosen_path = Path(path)
-            elif latest:
-                latest_info = self.latest_epoch_checkpoint()
-                if latest_info is not None:
-                    _, chosen_path = latest_info
-
-        # Broadcast the decision to all ranks
-        chosen_path = self._broadcast_path_from_master(chosen_path)
-        self._barrier()
+        if path is not None:
+            chosen_path = Path(path)
+        elif latest:
+            latest_info = self.latest_epoch_checkpoint()
+            if latest_info is not None:
+                _, chosen_path = latest_info
 
         if chosen_path is None or not Path(chosen_path).exists():
-            if self.logger and self._is_master():
+            if self.logger:
                 self.logger.print_it("[CheckpointManager] No checkpoint found; starting fresh.")
             return None
 
         ckpt = self.load(chosen_path)
         self.apply_checkpoint(ckpt)
         self.restore_rng(ckpt)
-
-        self._barrier()
         return ckpt
 
     def load_best_model(self) -> torch.nn.Module:

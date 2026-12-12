@@ -223,7 +223,6 @@ class MistTrainManager(TrainManager):
         self.average_submodels()
         self.average_submodel_optimizers()
 
-        self.epoch_stats_tracker.ddp_reduce_current_stage()
         train_summary = self.epoch_stats_tracker.stage_end()
         message = self.build_message_for_stage_end(stage_summary=train_summary)
         self.logger.print_it(f"{message}", file_only=True)
@@ -302,7 +301,7 @@ class MistTrainManager(TrainManager):
         self.epoch_stats_tracker.update(preds=clean_outputs, targets=targets, extras=self.extra_configs)
         self.epoch_stats_tracker.batch_end(batch_size=targets.size(0))
 
-        message = f"{self.device.type.upper()}:{self.local_rank} |"
+        message = f"{self.device_label()} |"
         message += f" GLOBAL-EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         message += f" SUB-MODEL: {model_index+1}/{self.mist_configs.num_submodels} |"
         message += f" SUB-EPOCH: {epoch+1}/{self.mist_configs.submodel_epochs} |"
@@ -358,7 +357,7 @@ class MistTrainManager(TrainManager):
         self.epoch_stats_tracker.update(preds=outputs, targets=targets, extras=self.extra_configs)
         self.epoch_stats_tracker.batch_end(batch_size=targets.size(0))
 
-        message = f"{self.device.type.upper()}:{self.local_rank} |"
+        message = f"{self.device_label()} |"
         message += f" GLOBAL-EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         message += f" SUB-MODEL: {model_index+1}/{self.mist_configs.num_submodels} |"
         message += f" SUB-EPOCH: {epoch+1}/{self.mist_configs.submodel_epochs} |"
@@ -452,7 +451,7 @@ class MistTrainManager(TrainManager):
             loss.backward()
             optimizer.step()
         
-        message = f"{self.device.type.upper()}:{self.local_rank} |"
+        message = f"{self.device_label()} |"
         message += f" GLOBAL-EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         message += f" SUB-MODEL: {model_index+1}/{self.mist_configs.num_submodels} |"
         message += f" SUB-EPOCH: {epoch+1}/{self.mist_configs.submodel_epochs} |"

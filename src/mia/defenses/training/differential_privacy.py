@@ -6,9 +6,7 @@ import numpy as np
 from src.data.helpers import MultiDatasets
 from opacus import PrivacyEngine
 from opacus.validators import ModuleValidator
-from opacus.distributed import DifferentiallyPrivateDistributedDataParallel as DPDDP
 from opacus.optimizers import DPOptimizer, DPOptimizerFastGradientClipping
-from opacus.optimizers.ddp_perlayeroptimizer import DistributedPerLayerOptimizer
 from src.utils.configs import DefenderConfigs, DPDefenseConfigs, TrainConfigs, ModelConfigs, OptimizerConfigs
 from src.utils.variables import DP_SAT_PAPER_RHO
 from src.trainer.train_manager import TrainManager, sam_setting
@@ -144,13 +142,6 @@ class DifferentialPrivacyTrainManager(TrainManager):
         # forward an empty tensor and does not modify their buffers or RNG state.
         if not isinstance(self.optimizer, DPOptimizer):
             raise TypeError("Empty DP batches require an Opacus DPOptimizer")
-        if isinstance(self.optimizer, DistributedPerLayerOptimizer):
-            # This optimizer adds noise inside backward hooks, not step(). Do
-            # not silently perform an unnoised/unaccounted update for this mode.
-            raise NotImplementedError(
-                "Empty Poisson batches with distributed per-layer clipping are not supported; "
-                "use distributed flat clipping or single-process per-layer clipping."
-            )
         self.epoch_stats_tracker.batch_start()
         self.optimizer.zero_grad()
         for parameter in self.optimizer.params:
@@ -221,9 +212,6 @@ class DifferentialPrivacyTrainManager(TrainManager):
             ] * n_layers
         else:
             max_grad_norm = dp_config.max_grad_norm
-
-        if self.distributed and dp_config.clip_per_layer:
-            self.model = DPDDP(self.model)
 
         self.privacy_engine = PrivacyEngine()
         clipping = "per_layer" if dp_config.clip_per_layer else "flat"

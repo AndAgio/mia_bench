@@ -1,6 +1,5 @@
 """WSAM (Yue et al., KDD 2023): SAM with the sharpness as a weighted regularization term."""
 import torch
-import torch.distributed as dist
 from typing import Callable
 
 from .utils import BaseOptimizerStateMixin, asam_scale, disable_running_stats, enable_running_stats
@@ -60,8 +59,6 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
                 e_w = asam_scale(p, group) ** 2 * p.grad * scale.to(p)
                 p.add_(e_w, alpha=1.0)  # climb to the local maximum "w + e(w)"
                 self.state[p]["e_w"] = e_w
-                if torch.distributed.is_initialized():
-                    dist.all_reduce(p.grad, op=dist.ReduceOp.AVG)
         if self.max_norm is not None:
             torch.nn.utils.clip_grad_norm_([p for group in self.param_groups for p in group["params"]], self.max_norm)
         for group in self.param_groups:
@@ -79,8 +76,6 @@ class WSAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
             for p in group["params"]:
                 if p.grad is None:
                     continue
-                if torch.distributed.is_initialized():
-                    dist.all_reduce(p.grad, op=dist.ReduceOp.AVG)
                 p.add_(self.state[p]["e_w"], alpha=-1.0)  # get back to "w" from "w + e(w)"
 
         if self.max_norm is not None:

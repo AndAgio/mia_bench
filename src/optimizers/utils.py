@@ -1,7 +1,6 @@
 """Helpers of the SAM-like optimizers: BatchNorm statistics, ASAM's normalization, and the state of the
 base optimizer.
 """
-import contextlib
 import copy
 from collections import defaultdict
 import torch
@@ -106,14 +105,6 @@ class BaseOptimizerStateMixin:
                 state[name] = value
         return state
 
-
-def whether_to_sync(model, sync=False):
-    """Return a context in which DDP does not synchronize the model's gradients, unless sync."""
-    if not sync:
-        return model.no_sync()
-    else:
-        return contextlib.ExitStack()
-    
 
 def get_global_gradient_norm(param_groups, device: torch.device) -> torch.Tensor:
     """Get global gradient norm."""

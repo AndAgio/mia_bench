@@ -55,7 +55,6 @@ class MmdIndexCacheTests(unittest.TestCase):
         manager.reference_dataset = validation
         manager.train_loader = DataLoader(train, batch_size=2)
         manager.device = torch.device('cpu')
-        manager.distributed = False
         manager.model = torch.nn.Linear(2, 2)
         manager.optimizer = torch.optim.SGD(manager.model.parameters(), lr=0.01)
         manager.mmd_configs = SimpleNamespace(lmbd=1.0)

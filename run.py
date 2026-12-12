@@ -14,17 +14,7 @@ from src.mia.defenses import get_defender_class
 from src.mia.attacks import get_attacker_class
 from src.trainer.train_manager import TrainManager
 from src.utils.locks import FileLock
-
-
-def resolve_device(device):
-    if isinstance(device, str):
-        if torch.cuda.is_available() and device != 'cpu':
-            device = torch.device(f'cuda:{device}')
-        elif torch.backends.mps.is_available() and device != 'cpu':
-            device = torch.device('mps')
-        else:
-            device = torch.device('cpu')
-    return device
+from src.utils.devices import resolve_device
 
 
 def evaluate_model_performance(model, dataset, device, batch_size: int) -> dict:
@@ -129,7 +119,7 @@ def process_peak_memory_mb() -> float:
 def aggregation_train_configuration(config) -> dict:
     """Keep result-affecting training settings while excluding seed/path/runtime state."""
     raw = asdict(config)
-    for field in ('seed', 'device', 'distributed', 'retrain', 'reuse_only',
+    for field in ('seed', 'device', 'retrain', 'reuse_only',
                   'ckpts_folder', 'resume_ckpts_folder'):
         raw.pop(field, None)
 
@@ -169,10 +159,9 @@ def main(attack_only: bool = False):
     experiment_configs, exp_out_folder = setup_configs_and_folder_from_settings(settings)
     if attack_only:
         experiment_configs.defender.train.reuse_only = True
-    # One run of an experiment at a time: another would write the same logs and results. Under DDP, the job's first
-    # process holds the lock for the job.
+    # One run of an experiment at a time: another would write the same logs and results.
     lock = FileLock(os.path.join(exp_out_folder, 'experiment.lock'))
-    if int(os.environ.get('RANK', 0)) == 0 and not lock.try_acquire():
+    if not lock.try_acquire():
         raise SystemExit(f'Another run ({lock.holder()}) is running this experiment, in {exp_out_folder}: this one '
                          f'stops. Its results will be there when it ends.')
     try:

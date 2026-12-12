@@ -26,7 +26,6 @@ def make_manager(optimizer='sgd', use_mixup=False, model=None):
     manager._reference_index_dataset = None
     manager._reference_indices_by_label = {}
     manager.device = torch.device('cpu')
-    manager.distributed = False
     manager.model = model if model is not None else torch.nn.Linear(2, 2)
     manager.criterion = torch.nn.CrossEntropyLoss(reduction='none')
     manager.logger = MagicMock()

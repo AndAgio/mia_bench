@@ -108,7 +108,6 @@ class TrainConfigs:
     metric_to_track: Optional[str] = 'multi_class_accuracy'
     lr_sched: Optional[str] = 'const'
     device: Optional[str] = 'cpu'
-    distributed: Optional[bool] = False
     seed: Optional[int] = 12345
     # Maximum norm of the gradients, clipped before each optimizer step; unset, no clipping.
     grad_clip: Optional[float] = None
@@ -765,7 +764,7 @@ def oslo_architectures(settings: Any, tabular: bool) -> Tuple[List[str], List[st
 
 # Training settings that never change what a run trains: where it runs, whether to reuse, and where it writes. lr_sched
 # is unused: the schedule is scheduler_config's.
-UNKEYED_TRAIN_SETTINGS = ('device', 'distributed', 'retrain', 'reuse_only', 'ckpts_folder', 'resume_ckpts_folder',
+UNKEYED_TRAIN_SETTINGS = ('device', 'retrain', 'reuse_only', 'ckpts_folder', 'resume_ckpts_folder',
                           'lr_sched')
 
 
@@ -896,7 +895,6 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                         # dp_config=defender_dp_config,
                                         batch_size=settings.defender_batch_size,
                                         device=settings.device,
-                                        distributed=settings.distributed,
                                         seed=settings.seed,
                                         retrain=settings.retrain in ('defender', 'all'))
     defender_log_configs = LogConfigs(name='defender',
@@ -1098,7 +1096,6 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                             metrics=settings.perf_metrics,
                                             metric_to_track=settings.perf_metric_to_track,
                                             device=settings.device,
-                                            distributed=settings.distributed,
                                             seed=settings.seed,
                                             retrain=settings.retrain in ('attacker', 'all'))
     

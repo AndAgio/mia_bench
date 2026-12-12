@@ -458,7 +458,7 @@ def target_cache_key(run_args: Sequence[str], profile: Profile,
     shared = {key: value for key, value in settings.items()
               if key.startswith("defender_") or key in {
                   "dataset", "datasets_folder", "seed", "data_augmentation", "device",
-                  "distributed", "perf_metrics", "perf_metric_to_track"}}
+                  "perf_metrics", "perf_metric_to_track"}}
     shared["data_limit"] = profile.data_limit
     return hashlib.sha256(json.dumps(shared, sort_keys=True, default=str).encode()).hexdigest()
 

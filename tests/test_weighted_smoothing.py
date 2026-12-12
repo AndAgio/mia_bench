@@ -1,6 +1,7 @@
 """Regression checks for effective noise, weight inference and sampler reuse."""
 
 import copy
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader, Dataset, DistributedSampler
+from torch.utils.data import DataLoader, Dataset
 
 from src.data.helpers import IndexTrackingMixin, MultiDatasets
 from src.mia.defenses.training.weighted_smoothing import WeightedSmoothingTrainManager, WeightedSmoothingDefender
@@ -50,9 +51,7 @@ def make_manager():
     manager.build_message_for_stage_end = MagicMock(return_value='')
     manager.extra_configs = {}
     manager.epoch = 1
-    manager.distributed = False
     manager.seed = 12345
-    manager.global_rank = 0
     return manager
 
 
@@ -105,26 +104,31 @@ class WeightedSmoothingTests(unittest.TestCase):
             for name, value in best_model.state_dict().items():
                 torch.testing.assert_close(value, best['model_state'][name])
 
-    def test_noise_streams_are_rank_specific_and_resume_at_epoch_boundary(self):
+    def test_noise_stream_is_private_and_resumes_at_epoch_boundary(self):
         predictions = torch.zeros(5, 3)
-        managers = [make_manager(), make_manager()]
-        managers[1].global_rank = 1
+        manager = make_manager()
         global_rng = torch.get_rng_state().clone()
-        first = [manager.sample_prediction_noise(predictions) for manager in managers]
-        self.assertFalse(torch.equal(*first))
+        first = manager.sample_prediction_noise(predictions)
         torch.testing.assert_close(torch.get_rng_state(), global_rng)
-        for rank, manager in enumerate(managers):
-            second = manager.sample_prediction_noise(predictions)
-            self.assertFalse(torch.equal(first[rank], second))
-            repeat = make_manager()
-            repeat.global_rank = rank
-            torch.testing.assert_close(repeat.sample_prediction_noise(predictions), first[rank])
-            torch.testing.assert_close(repeat.sample_prediction_noise(predictions), second)
-            manager.epoch = 2
-            resumed = make_manager()
-            resumed.global_rank = rank
-            resumed.epoch = 2
-            torch.testing.assert_close(manager.sample_prediction_noise(predictions), resumed.sample_prediction_noise(predictions))
+        second = manager.sample_prediction_noise(predictions)
+        self.assertFalse(torch.equal(first, second))
+        repeat = make_manager()
+        torch.testing.assert_close(repeat.sample_prediction_noise(predictions), first)
+        torch.testing.assert_close(repeat.sample_prediction_noise(predictions), second)
+        manager.epoch = 2
+        resumed = make_manager()
+        resumed.epoch = 2
+        torch.testing.assert_close(manager.sample_prediction_noise(predictions),
+                                   resumed.sample_prediction_noise(predictions))
+
+    def test_noise_seed_is_unchanged(self):
+        # The generator's seed keeps the ':0' of the process number from when trainings could run on several GPUs, so
+        # that trainings draw the same noise as before.
+        manager = make_manager()
+        noise_seed = int.from_bytes(hashlib.sha256(b'12345:1:0').digest()[:8], 'big')
+        expected = torch.randn((5, 3), generator=torch.Generator(device='cpu').manual_seed(noise_seed))
+        expected = expected * manager.weighted_smoothing_configs.sigma_noise
+        torch.testing.assert_close(manager.sample_prediction_noise(torch.zeros(5, 3)), expected)
 
     def test_checkpoint_resume_matches_uninterrupted_training(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -266,26 +270,6 @@ class WeightedSmoothingTests(unittest.TestCase):
         torch.testing.assert_close(calls[0][0], calls[1][0])
         self.assertEqual(len(calls[2][1]), 3)
         torch.testing.assert_close(calls[2][0], calls[0][0][calls[2][1]])
-
-    def test_distributed_epoch_uses_rank_sampler(self):
-        shards = []
-        for rank in (0, 1):
-            manager = make_manager()
-            data = CountingDataset()
-            sampler = DistributedSampler(data, num_replicas=2, rank=rank)
-            manager.train_loader = DataLoader(data, batch_size=2, sampler=sampler)
-            manager.distributed = True
-            manager.compute_weights = MagicMock()
-            manager.normalize_weights = MagicMock()
-            manager.train_step_with_weighted_smoothing = MagicMock()
-            manager.train_epoch()
-            seen = torch.cat([call.args[2] for call in manager.train_step_with_weighted_smoothing.call_args_list]).tolist()
-            self.assertEqual(seen, list(sampler))
-            self.assertEqual(len(seen), 3)  # DistributedSampler pads one sample.
-            self.assertEqual(sampler.epoch, manager.epoch)
-            self.assertIs(manager.indexed_train_loader, manager.train_loader)
-            shards.append(seen)
-        self.assertEqual(set(shards[0] + shards[1]), set(range(5)))
 
     def test_saturated_probabilities_have_finite_mentr(self):
         logits = torch.tensor([[1000.0, -1000.0], [-1000.0, 1000.0]])

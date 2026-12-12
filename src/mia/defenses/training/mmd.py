@@ -1,8 +1,6 @@
 from typing import Union
 import torch
 from torch.utils.data import DataLoader, ConcatDataset, Subset
-from torch.utils.data.distributed import DistributedSampler
-import torch.distributed as dist
 from src.optimizers import SAM, ESAM, WSAM, LookSAM, FriendlySAM
 from src.optimizers.utils import enable_running_stats, disable_running_stats
 from src.data.helpers import MultiDatasets, DatasetSplitter
@@ -85,10 +83,8 @@ class MmdTrainManager(TrainManager):
         """Set up the training as TrainManager does, with the reference non-members of the MMD loss."""
         super().initialize_train(dataset=dataset, model=model, configs=configs)
         self.reference_dataset = reference_dataset
-        sampler = DistributedSampler(reference_dataset, num_replicas=self.world_size, rank=self.global_rank,
-                                     shuffle=False) if self.distributed else None
         self.reference_loader = DataLoader(reference_dataset, batch_size=self.train_loader.batch_size,
-                                           shuffle=False, sampler=sampler)
+                                           shuffle=False)
 
     def train_executions(self):
         """Run a training epoch, an MMD pass if the accuracy gap calls for it, then the validation and test epochs."""
@@ -209,62 +205,48 @@ class MmdTrainManager(TrainManager):
 
     @torch.no_grad()
     def get_train_accuracy(self):
-        """Return the model's accuracy on the training split, in eval mode and over every rank."""
+        """Return the model's accuracy on the training split, in eval mode."""
         self.model.eval()
         cumulative_correct = 0
         cumulative_total = 0
-        local_offset = 0
         for batch_idx, (inputs, targets, original_indices, resampled_indices) in enumerate(self.train_loader):
             self.logger.print_it_same_line(f"Computing training accuracy for batch {batch_idx+1}/{len(self.train_loader)}...", console_only=True)
             inputs = inputs.to(self.device)
             targets = targets.to(self.device)
             outputs = self.model(inputs)
-            correct, total = self._batch_accuracy_counts(outputs, targets, self.train_loader, local_offset)
+            correct, total = self._batch_accuracy_counts(outputs, targets)
             cumulative_correct += correct
             cumulative_total += total
-            local_offset += targets.size(0)
         self.logger.set_logger_newline(console_only=True)
-        return self._global_accuracy(cumulative_correct, cumulative_total)
+        return self._accuracy(cumulative_correct, cumulative_total)
 
     @torch.no_grad()
     def get_reference_accuracy(self):
-        """Return the model's accuracy on the reference non-members, in eval mode and over every rank."""
+        """Return the model's accuracy on the reference non-members, in eval mode."""
         self.model.eval()
         cumulative_correct = 0
         cumulative_total = 0
-        local_offset = 0
         for batch_idx, (inputs, targets, original_indices, resampled_indices) in enumerate(self.reference_loader):
             self.logger.print_it_same_line(f"Computing reference accuracy for batch {batch_idx+1}/"
                                            f"{len(self.reference_loader)}...", console_only=True)
             inputs = inputs.to(self.device)
             targets = targets.to(self.device)
             outputs = self.model(inputs)
-            correct, total = self._batch_accuracy_counts(outputs, targets, self.reference_loader, local_offset)
+            correct, total = self._batch_accuracy_counts(outputs, targets)
             cumulative_correct += correct
             cumulative_total += total
-            local_offset += targets.size(0)
         self.logger.set_logger_newline(console_only=True)
-        return self._global_accuracy(cumulative_correct, cumulative_total)
+        return self._accuracy(cumulative_correct, cumulative_total)
 
     @staticmethod
-    def _batch_accuracy_counts(outputs, targets, loader, local_offset):
-        """Return the correct and total counts of a batch, leaving out the copies a DistributedSampler pads with."""
-        valid_count = targets.size(0)
-        sampler = loader.sampler
-        if isinstance(sampler, DistributedSampler) and not sampler.drop_last:
-            # DistributedSampler pads with repeated samples. Keep equal forward counts across ranks,
-            # but exclude these copies from the accuracy used to decide whether to regularize.
-            real_samples = max(0, (len(loader.dataset) - 1 - sampler.rank) // sampler.num_replicas + 1)
-            valid_count = min(valid_count, max(0, real_samples - local_offset))
-        correct = (outputs.argmax(dim=-1)[:valid_count] == targets[:valid_count]).sum().item()
-        return correct, valid_count
+    def _batch_accuracy_counts(outputs, targets):
+        """Return the correct and total counts of a batch."""
+        correct = (outputs.argmax(dim=-1) == targets).sum().item()
+        return correct, targets.size(0)
 
-    def _global_accuracy(self, correct, total):
-        """Return the accuracy of the counts summed over every rank."""
-        if self.distributed:
-            counts = torch.tensor([correct, total], dtype=torch.long, device=self.device)
-            dist.all_reduce(counts, op=dist.ReduceOp.SUM)
-            correct, total = counts.tolist()
+    @staticmethod
+    def _accuracy(correct, total):
+        """Return the accuracy of the counts, 0 without samples."""
         return correct / total if total > 0 else 0.0
     
     @staticmethod
@@ -293,10 +275,8 @@ class MmdTrainManager(TrainManager):
         """Run the MMD pass: for each training batch, one step on the MMD between its outputs and the reference's."""
         self.reset_epoch_stats(phase='mmd')
         training_data = self.dataset.get('train')
-        sampler = DistributedSampler(training_data, num_replicas=self.world_size,
-                                     rank=self.global_rank, shuffle=False) if self.distributed else None
         train_loader_in_order = DataLoader(training_data, batch_size=self.train_loader.batch_size,
-                                          shuffle=False, sampler=sampler)
+                                          shuffle=False)
         reference_data = self.reference_dataset
         # Cache local indices in the reference set's current order. Rebuild if the set is replaced.
         if self._reference_index_dataset is not reference_data:
@@ -314,15 +294,8 @@ class MmdTrainManager(TrainManager):
             unique_labels = torch.unique(train_labels)
             missing_labels = [label.item() for label in unique_labels
                               if not self._reference_indices_by_label.get(label.item())]
-            missing = bool(missing_labels)
-            if self.distributed:
-                # All ranks must fail together rather than leaving peers waiting in DDP backward.
-                missing_flag = torch.tensor(int(missing), device=self.device)
-                dist.all_reduce(missing_flag, op=dist.ReduceOp.MAX)
-                missing = bool(missing_flag.item())
-            if missing:
-                detail = str(missing_labels[0]) if missing_labels else 'on another distributed rank'
-                raise ValueError(f"MMD reference set has no samples for training class {detail}; "
+            if missing_labels:
+                raise ValueError(f"MMD reference set has no samples for training class {missing_labels[0]}; "
                                  "provide a validation split containing every training class.")
             subsets_val = []
             for label in unique_labels:
@@ -390,14 +363,13 @@ class MmdTrainManager(TrainManager):
             self.logger.print_it_same_line(message, console_only=True)
         self.logger.set_logger_newline(console_only=True)
 
-        self.epoch_stats_tracker.ddp_reduce_current_stage()
         mmd_summary = self.epoch_stats_tracker.stage_end()
         message = self.build_message_for_stage_end(stage_summary=mmd_summary)
         self.logger.print_it(f"{message}", file_only=True)
 
     def build_message_for_batch_end_mmd(self, index_batch, total_batches, mmd_loss) -> str:
         """Return the console line of an MMD batch: epoch, progress bar, MMD loss, learning rate and times."""
-        message = f"{self.device.type.upper()}:{self.local_rank} | EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
+        message = f"{self.device_label()} | EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         bar_length = 10
         progress = float(index_batch) / float(total_batches)
         if progress >= 1.:

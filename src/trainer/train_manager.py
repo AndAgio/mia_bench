@@ -3,14 +3,14 @@
 import os
 import copy
 import contextlib
+import logging
+import shutil
 import time
 from typing import Tuple, Union, Callable, Any, Optional
 import random
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
-from torch.utils.data.distributed import DistributedSampler
-from torch.nn.parallel import DistributedDataParallel as DDP
 import numpy as np
 from src.data.helpers import MultiDatasets
 from src.models import get_model
@@ -23,10 +23,14 @@ from src.utils import convert_to_hms
 from src.trainer.stats_tracker import TrainStats, EpochStats, StageSummary
 from src.trainer.checkpoints import CheckpointManager
 from src.trainer.metrics import get_performance_metric_func
-from src.trainer.distributed import maybe_init_ddp, is_rank0, ddp_barrier, maybe_cleanup_ddp, ddp_broadcast_flag
 from src.utils.log import Loggable, MyLogger
 from src.utils import locks
+from src.utils.devices import resolve_device
 
+
+# The log of a training, in its checkpoint folder: every line its runs wrote while training it, so that it stays with
+# the trained model. A run that reuses the model copies it into its own logs (load_previous_training).
+TRAINING_LOG = 'training.log'
 
 # Default radius of the weight perturbation: the CIFAR-10 values of SAM (Foret et al., 2021) and of ASAM (Kwon et al.,
 # 2021) for the adaptive versions, whose perturbation is relative to the weights.
@@ -59,7 +63,7 @@ class TrainManager(Loggable):
     spent_seconds = 0.0
 
     def __init__(self, train_configs: TrainConfigs, name: str, logger: MyLogger = None):
-        """Set up the checkpoint folders, the device (and DDP) and the random seed."""
+        """Set up the checkpoint folders, the device and the random seed."""
         super().__init__(logger=logger)
         self.train_configs = train_configs
         self.name = name
@@ -89,16 +93,11 @@ class TrainManager(Loggable):
 
 
     def set_devices_and_seed(self, train_configs: TrainConfigs):
-        """Pick the device, start DDP if requested, and seed the random generators."""
-        self._setup_distributed_training(distributed=train_configs.distributed,
-                                        device=train_configs.device)
+        """Pick the device that --device names, and seed the random generators."""
+        self.device = resolve_device(train_configs.device)
+        if self.device.type == 'cuda':
+            torch.cuda.set_device(self.device)
         self._setup_seed(seed=train_configs.seed)
-
-
-    def _setup_distributed_training(self, distributed: bool = False, device: str = 'cpu'):
-        """Start DDP if requested, and record the rank, world size and device."""
-        self.global_rank, self.world_size, self.local_rank, self.device = maybe_init_ddp(use_ddp=distributed, device=device)
-        self.distributed = True if (self.world_size > 1 and distributed) else False
 
     def _setup_seed(self, seed: int = 12345):
         """Seed Python, NumPy and PyTorch (CPU, CUDA and MPS), and make cuDNN deterministic."""
@@ -125,7 +124,7 @@ class TrainManager(Loggable):
 
 
     def setup_model_from_name_and_info(self, model_name: str, im_channels: int, num_classes: int, im_size: Tuple[int, ...]):
-        """Build a model by name, on the device and wrapped in DDP if distributed."""
+        """Build a model by name, on the device."""
         self.logger.print_it('Setting up model "{}"...'.format(model_name))
         # Setup model
         model = get_model(model_name=model_name,
@@ -133,23 +132,15 @@ class TrainManager(Loggable):
                         num_classes=num_classes,
                         im_size=im_size,
                         logger=self.logger)
-        # Move model to device
-        if self.distributed:
-            self.model = DDP(model, device_ids=[self.local_rank])
-        else:
-            self.model = model.to(self.device)
+        self.model = model.to(self.device)
         self.model_name = model_name
         self.logger.print_it('Model setup done!')
 
     def set_model(self, model: nn.Module):
-        """Train a copy of the given model, on the device and wrapped in DDP if distributed."""
+        """Train a copy of the given model, on the device."""
         self.logger.print_it('Setting up model "{}"...'.format(model.name))
         self.model = copy.deepcopy(model)
-        # Move model to device
-        if self.distributed:
-            self.model = DDP(self.model, device_ids=[self.local_rank])
-        else:
-            self.model = self.model.to(self.device)
+        self.model = self.model.to(self.device)
         self.model_name = model.name
         self.logger.print_it('Model setup done!')
 
@@ -359,39 +350,11 @@ class TrainManager(Loggable):
             self.run_test = False
             self.logger.print_it(f'No test split found in the dataset. Will only set up train {"and validation " if self.run_val else ""}dataloader{"s" if self.run_val else ""}.')
         
-        if self.distributed:
-            # batch_size is the global batch, and each process takes an equal share of it, so the number of GPUs
-            # does not change the training (nor DP-SGD's sampling rate and epsilon).
-            if batch_size % self.world_size != 0:
-                raise ValueError(f'The batch size {batch_size} must be divisible by the number of GPUs '
-                                 f'({self.world_size}), which each take an equal share of it.')
-            batch_size //= self.world_size
-            self.train_loader = DataLoader(train_dataset, batch_size=batch_size,
-                                            pin_memory=True, shuffle=False,
-                                            sampler=DistributedSampler(train_dataset,
-                                                                        num_replicas=self.world_size,
-                                                                        rank=self.global_rank,
-                                                                        shuffle=True))
-            if self.run_val:
-                self.val_loader = DataLoader(val_dataset, batch_size=batch_size,
-                                                pin_memory=True, shuffle=False,
-                                                sampler=DistributedSampler(val_dataset,
-                                                                            num_replicas=self.world_size,
-                                                                            rank=self.global_rank,
-                                                                            shuffle=False))
-            if self.run_test:
-                self.test_loader = DataLoader(test_dataset, batch_size=batch_size,
-                                                pin_memory=True, shuffle=False,
-                                                sampler=DistributedSampler(test_dataset,
-                                                                            num_replicas=self.world_size,
-                                                                            rank=self.global_rank,
-                                                                            shuffle=False))
-        else:
-            self.train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-            if self.run_val:
-                self.val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
-            if self.run_test:
-                self.test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+        self.train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+        if self.run_val:
+            self.val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+        if self.run_test:
+            self.test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
 
     def setup_dataloaders(self, dataset: MultiDatasets, batch_size: int = 128):
         """Check that the dataset is a MultiDatasets and create its loaders."""
@@ -455,24 +418,62 @@ class TrainManager(Loggable):
         and/or last model.
 
         The training holds the lock of its folder throughout: a job that trains the same model at the same time waits
-        for it, then finds the finished training and reuses it.
+        for it, then finds the finished training and reuses it. While it trains, its lines also go to its own log,
+        training.log in its folder (TRAINING_LOG), which ends with the error that stops it, if one does.
         """
         with self.training_lock():
-            return self.run_training(extra_configs=extra_configs, return_best_model=return_best_model,
-                                     return_last_model=return_last_model, return_stats=return_stats)
+            self.training_log_handler = None
+            try:
+                return self.run_training(extra_configs=extra_configs, return_best_model=return_best_model,
+                                         return_last_model=return_last_model, return_stats=return_stats)
+            except BaseException as error:
+                self.log_error_to_training_log(error)
+                raise
+            finally:
+                self.close_training_log()
+
+    def open_training_log(self, mode: str):
+        """Write the log's lines to the training's own log as well, until the training ends: in place of an older
+        training's lines (mode 'w', a training from scratch), or after them (mode 'a', a continued training)."""
+        if isinstance(self.logger, logging.Logger):
+            self.training_log_handler = self.logger.add_extra_file(os.path.join(self.resume_folder, TRAINING_LOG),
+                                                                   mode=mode)
+
+    def close_training_log(self):
+        """Stop writing to the training's own log."""
+        if getattr(self, 'training_log_handler', None) is not None:
+            self.logger.remove_extra_file(self.training_log_handler)
+            self.training_log_handler = None
+
+    def log_error_to_training_log(self, error: BaseException):
+        """Write the error that stops the training, with its traceback, to the training's own log only: the run's
+        logs get it from the logger that ends the process."""
+        handler = getattr(self, 'training_log_handler', None)
+        if handler is not None:
+            handler.handle(logging.LogRecord(self.logger.name, logging.ERROR, __file__, 0,
+                                             f'Training stopped by {type(error).__name__}: {error}', None,
+                                             (type(error), error, error.__traceback__)))
+
+    def copy_training_log(self) -> str:
+        """Copy the training's own log into the run's logs, next to the log file, and return a sentence that says
+        where, for the log line that reuses the training."""
+        source = os.path.join(self.resume_folder, TRAINING_LOG)
+        if not os.path.exists(source):
+            return 'Its folder has no training log: older trainings did not keep one.'
+        folder = self.logger.get_folder()
+        if folder is None:
+            return f'Its training log: {source}.'
+        target = os.path.join(folder, f'{self.name} {TRAINING_LOG}')
+        shutil.copyfile(source, target)
+        return f'Its training log is copied to {target}.'
 
     @contextlib.contextmanager
     def training_lock(self):
-        """Hold the lock of this training's folder, waiting while another job holds it.
-
-        Under DDP, rank 0 takes the lock for its job and tells the other ranks when it has it, in a broadcast at each
-        attempt: a single barrier would time out during a long wait.
-        """
+        """Hold the lock of this training's folder, waiting while another job holds it."""
         lock = locks.FileLock(os.path.join(self.resume_folder, 'training.lock'))
-        rank0 = is_rank0()
         waiting = False
-        while not ddp_broadcast_flag(rank0 and lock.try_acquire(), device=self.device):
-            if rank0 and not waiting:
+        while not lock.try_acquire():
+            if not waiting:
                 self.logger.print_it(f'Another run ({lock.holder()}) is training {self.name} in {self.resume_folder}: '
                                      f'waiting for it to finish.')
                 waiting = True
@@ -488,7 +489,6 @@ class TrainManager(Loggable):
         self.extra_configs = extra_configs
         
 
-        # Checkpoint manager works in both single and DDP
         self.ckpts_manager = CheckpointManager(
             model=self.model,
             optimizer=self.optimizer,
@@ -517,9 +517,8 @@ class TrainManager(Loggable):
             self.epoch_stats_tracker.epoch_start()
             self.train_executions()
             self.epoch_stats_tracker.epoch_end()
-            self.epoch_stats_tracker.ddp_consolidate_epoch_time(op="max")
             epoch_time = self.epoch_stats_tracker.get_epoch_time()
-            # Finalize epoch and checkpoint (rank-0)
+            # Finalize the epoch and save its checkpoint.
             epoch_summary = self.epoch_stats_tracker.finalize_epoch(epoch=self.epoch)
             best_epoch, new_best = self.train_stats_tracker.update_history_and_best(epoch_summary=epoch_summary)
 
@@ -530,22 +529,17 @@ class TrainManager(Loggable):
                 self.logger.print_it(f"Best epoch so far is {best_epoch}: "
                                      f"{stage} {self.metric_to_track} = {new_best:.4f}")
 
-            if self.local_rank == 0:
-                ckpt = self.ckpts_manager.build_checkpoint(epoch=self.epoch,
-                                                        train_stats=self.train_stats_tracker,
-                                                        extra=self.get_checkpoint_extra())
-                self.ckpts_manager.save(name='last.pth',
+            ckpt = self.ckpts_manager.build_checkpoint(epoch=self.epoch,
+                                                    train_stats=self.train_stats_tracker,
+                                                    extra=self.get_checkpoint_extra())
+            self.ckpts_manager.save(name='last.pth',
+                                    ckpt=ckpt)
+            if best_epoch == self.epoch:
+                self.best_perf = new_best
+                self.ckpts_manager.save(name='best.pth',
                                         ckpt=ckpt)
-                if best_epoch == self.epoch:
-                    self.best_perf = new_best
-                    self.ckpts_manager.save(name='best.pth',
-                                            ckpt=ckpt)
-
-            ddp_barrier()
 
             self.epoch += 1
-
-        maybe_cleanup_ddp()
 
         TrainManager.training_seconds += self.train_stats_tracker.total_time()
         TrainManager.spent_seconds += self.train_stats_tracker.total_time() - earlier_seconds
@@ -583,9 +577,10 @@ class TrainManager(Loggable):
     def load_previous_training(self) -> Optional[dict[str, Any]]:
         """Load the checkpoint of an earlier training in this folder, unless the configs ask to retrain, and return it.
 
-        A finished training, one that reached its last epoch, is reused, and one that stopped earlier is continued
-        from its last epoch. Otherwise, or to retrain, the folder's checkpoints are deleted and None is returned, so
-        that the training starts from scratch and never mixes with an older one. With reuse_only, anything but a
+        A finished training, one that reached its last epoch, is reused, and its training log is copied into the
+        run's logs. One that stopped earlier is continued from its last epoch, and its training log too. Otherwise,
+        or to retrain, the folder's checkpoints are deleted and None is returned, so that the training starts from
+        scratch, with a new training log, and never mixes with an older one. With reuse_only, anything but a
         finished training raises a FileNotFoundError.
         """
         latest = None if self.train_configs.retrain else self.ckpts_manager.latest_epoch_checkpoint()
@@ -599,12 +594,16 @@ class TrainManager(Loggable):
             epoch, path = latest
             if epoch >= epochs:
                 self.logger.print_it(f'Found a finished training of {self.name} ({epoch} epochs) in '
-                                     f'{self.resume_folder}: reusing it. Pass --retrain to train it again.')
+                                     f'{self.resume_folder}: reusing it. {self.copy_training_log()} Pass --retrain '
+                                     f'to train it again.')
             else:
+                self.open_training_log(mode='a')
                 self.logger.print_it(f'Found a training of {self.name} stopped at epoch {epoch} of {epochs} in '
-                                     f'{self.resume_folder}: continuing it. Pass --retrain to start again.')
+                                     f'{self.resume_folder}: continuing it; its earlier epochs are in its training '
+                                     f'log, {TRAINING_LOG} there. Pass --retrain to start again.')
             return self.ckpts_manager.resume(path=path)
         self.ckpts_manager.clear()
+        self.open_training_log(mode='w')
         return None
 
     def get_checkpoint_extra(self) -> dict[str, Any]:
@@ -631,13 +630,10 @@ class TrainManager(Loggable):
         # reset epoch stats and per-epoch profiler
         self.reset_epoch_stats(phase='train')
         self.model.train()
-        if self.distributed:
-            self.train_loader.sampler.set_epoch(self.epoch)
         for batch_idx, (inputs, targets, original_indices, resampled_indices) in enumerate(self.train_loader):
             self.train_step(inputs, targets, batch_idx=batch_idx, total_batches=len(self.train_loader))
         self.logger.set_logger_newline(console_only=True)
         
-        self.epoch_stats_tracker.ddp_reduce_current_stage()
         train_summary = self.epoch_stats_tracker.stage_end()
 
         message = self.build_message_for_stage_end(stage_summary=train_summary)
@@ -702,14 +698,11 @@ class TrainManager(Loggable):
         # reset per-epoch profiler for test stage as well (keeps same epoch bucket)
         self.reset_epoch_stats(phase='val')
         self.model.eval()
-        if self.distributed:
-            self.val_loader.sampler.set_epoch(self.epoch)
         with torch.no_grad():
             for batch_idx, (inputs, targets, original_indices, resampled_indices) in enumerate(self.val_loader):
                 self.val_step(inputs, targets, batch_idx=batch_idx, total_batches=len(self.val_loader))
         self.logger.set_logger_newline(console_only=True)
 
-        self.epoch_stats_tracker.ddp_reduce_current_stage()
         val_summary = self.epoch_stats_tracker.stage_end()
         message = self.build_message_for_stage_end(stage_summary=val_summary)
         self.logger.print_it(f"{message}", file_only=True)
@@ -724,14 +717,11 @@ class TrainManager(Loggable):
         # reset per-epoch profiler for test stage as well (keeps same epoch bucket)
         self.reset_epoch_stats(phase='test')
         self.model.eval()
-        if self.distributed:
-            self.test_loader.sampler.set_epoch(self.epoch)
         with torch.no_grad():
             for batch_idx, (inputs, targets, original_indices, resampled_indices) in enumerate(self.test_loader):
                 self.test_step(inputs, targets, batch_idx=batch_idx, total_batches=len(self.test_loader))
         self.logger.set_logger_newline(console_only=True)
 
-        self.epoch_stats_tracker.ddp_reduce_current_stage()
         test_summary = self.epoch_stats_tracker.stage_end()
         message = self.build_message_for_stage_end(stage_summary=test_summary)
         self.logger.print_it(f"{message}", file_only=True)
@@ -778,13 +768,15 @@ class TrainManager(Loggable):
             current_lr = None
         return current_lr
     
+    def device_label(self) -> str:
+        """Return the device for the log lines, with its index: CUDA:1, MPS:0, CPU:0."""
+        return f"{self.device.type.upper()}:{self.device.index or 0}"
+
     def build_message_for_stage_end(self, stage_summary: StageSummary) -> str:
         """Build the log line printed at the end of a stage."""
-        message = f"{self.device.type.upper()}:{self.local_rank} | EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
+        message = f"{self.device_label()} | EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         message += ' {}: '.format(stage_summary.stage.upper())
-        metrics = {}
-        if is_rank0():
-            metrics = stage_summary.metrics
+        metrics = stage_summary.metrics
         message = self.append_metrics(message, metrics)
         message = self.append_lr(message)
         message = self.append_times(message)
@@ -792,7 +784,7 @@ class TrainManager(Loggable):
     
     def build_message_for_batch_end(self, index_batch, total_batches) -> str:
         """Build the progress line printed after each batch."""
-        message = f"{self.device.type.upper()}:{self.local_rank} | EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
+        message = f"{self.device_label()} | EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         bar_length = 10
         progress = float(index_batch) / float(total_batches)
         if progress >= 1.:
@@ -800,9 +792,7 @@ class TrainManager(Loggable):
         block = int(round(bar_length * progress))
         message += '[{}]'.format('=' * block + ' ' * (bar_length - block))
         message += '| {}: '.format(self.epoch_stats_tracker.get_stage().upper())
-        metrics = {}
-        if is_rank0():
-            metrics = self.epoch_stats_tracker._require_active_stage().current_avgs()
+        metrics = self.epoch_stats_tracker._require_active_stage().current_avgs()
         message = self.append_metrics(message, metrics)
         message = self.append_lr(message)
         message = self.append_times(message)

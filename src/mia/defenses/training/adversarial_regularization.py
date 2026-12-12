@@ -4,7 +4,6 @@ from typing import Any, Union
 import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader, RandomSampler
-from torch.nn.parallel import DistributedDataParallel as DDP
 from src.data.helpers import MultiDatasets, DatasetSplitter
 from src.utils.configs import DefenderConfigs, AdvRegDefenseConfigs, TrainConfigs, ModelConfigs
 from src.utils.variables import ADV_REG_REFERENCE_FRACTION_OF_VAL_SPLIT
@@ -135,9 +134,6 @@ class AdvRegTrainManager(TrainManager):
 
         self.logger.print_it('AdvReg Defender: Setting up adversarial regularization components...')
         self.attacker_model = attacker_model.to(self.device)
-        if self.distributed:
-            # Averaging the attacker gradients across ranks keeps a single attacker, as for the classifier.
-            self.attacker_model = DDP(self.attacker_model, device_ids=[self.local_rank])
         # Setting up optimizers
         self.attacker_optimizer = torch.optim.Adam(self.attacker_model.parameters(),
                                                 lr=self.adv_reg_configs.attacker_lr)
@@ -167,13 +163,9 @@ class AdvRegTrainManager(TrainManager):
                         sampler=sampler,
                         drop_last=True)
 
-    def _attacker_module(self) -> torch.nn.Module:
-        """Return the attack model, unwrapped from DistributedDataParallel if needed."""
-        return getattr(self.attacker_model, 'module', self.attacker_model)
-
     def get_checkpoint_extra(self) -> dict[str, Any]:
         """Return the attack model and its optimizer state, to save in each checkpoint."""
-        return {'attacker_state': self._attacker_module().state_dict(),
+        return {'attacker_state': self.attacker_model.state_dict(),
                 'attacker_optimizer_state': self.attacker_optimizer.state_dict()}
 
     def load_checkpoint_extra(self, extra: dict[str, Any]):
@@ -183,7 +175,7 @@ class AdvRegTrainManager(TrainManager):
         if 'attacker_state' not in extra:
             raise RuntimeError(f"AdvReg checkpoint in {self.resume_folder} has no attacker state and cannot be resumed. "
                                f"Delete this folder and the matching adv_reg_defender folder under ckpts, then retrain.")
-        self._attacker_module().load_state_dict(extra['attacker_state'])
+        self.attacker_model.load_state_dict(extra['attacker_state'])
         self.attacker_optimizer.load_state_dict(extra['attacker_optimizer_state'])
         self.logger.print_it('AdvReg Defender: attacker state restored from the checkpoint.')
 
@@ -193,17 +185,14 @@ class AdvRegTrainManager(TrainManager):
         self.reset_epoch_stats(phase='train')
         self.model.train()
         self.attacker_model.train()
-        if self.distributed:
-            self.train_loader.sampler.set_epoch(self.epoch)
-        # Seeding per epoch and rank keeps the attacker batches reproducible on resume and distinct across ranks.
-        self.attacker_batches_generator.manual_seed(self.seed + self.epoch * self.world_size + self.global_rank)
+        # Seeding per epoch keeps the attacker batches reproducible on resume.
+        self.attacker_batches_generator.manual_seed(self.seed + self.epoch)
         member_iter = iter(self.attacker_member_loader)
         reference_iter = iter(self.reference_loader)
         for batch_idx, (inputs, targets, _, _) in enumerate(self.train_loader):
             self.train_step(inputs, targets, member_iter, reference_iter, batch_idx=batch_idx, total_batches=len(self.train_loader))
         self.logger.set_logger_newline(console_only=True)
 
-        self.epoch_stats_tracker.ddp_reduce_current_stage()
         train_summary = self.epoch_stats_tracker.stage_end()
 
         message = self.build_message_for_stage_end(stage_summary=train_summary)
@@ -244,8 +233,8 @@ class AdvRegTrainManager(TrainManager):
     def adversarial_gain(self, outputs, targets):
         """Return the attack log-loss -log h(x, y, f(x)) of each member, with gradients for the classifier only."""
         # The attack model's parameters are frozen instead of using torch.no_grad, which would also cut the gradient
-        # back to the classifier. The unwrapped model keeps DDP from expecting an attack model backward pass.
-        attacker = self._attacker_module()
+        # back to the classifier.
+        attacker = self.attacker_model
         requires_grad = [parameter.requires_grad
                          for parameter in attacker.parameters()]
         try:

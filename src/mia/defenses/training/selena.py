@@ -9,7 +9,6 @@ from src.mia.defenses.base import BaseDefender
 from src.mia.helpers.shadow_models_manager import ShadowModelsManager
 from src.trainer.train_manager import TrainManager
 from src.trainer.stats_tracker import StageSummary
-from src.trainer.distributed import is_rank0
 
 
 class SelenaDefender(BaseDefender):
@@ -218,13 +217,11 @@ class SelenaSplitTrainManager(TrainManager):
 
     def build_message_for_stage_end(self, stage_summary: StageSummary) -> str:
         """Return the log line at the end of a stage, with the split's index."""
-        message = f"{self.device.type.upper()}:{self.local_rank} | "
+        message = f"{self.device_label()} | "
         message += f"SPLIT ID: {self.name.split('_')[-1]} | "
         message += f"EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         message += ' {}: '.format(stage_summary.stage.upper())
-        metrics = {}
-        if is_rank0():
-            metrics = stage_summary.metrics
+        metrics = stage_summary.metrics
         message = self.append_metrics(message, metrics)
         message = self.append_lr(message)
         message = self.append_times(message)
@@ -232,7 +229,7 @@ class SelenaSplitTrainManager(TrainManager):
     
     def build_message_for_batch_end(self, index_batch, total_batches) -> str:
         """Return the progress line after a batch, with the split's index."""
-        message = f"{self.device.type.upper()}:{self.local_rank} | "
+        message = f"{self.device_label()} | "
         message += f"SPLIT ID: {self.name.split('_')[-1]} | "
         message += f"EPOCH: {self.epoch}/{self.train_configs.scheduler_config.epochs} |"
         bar_length = 10
@@ -242,9 +239,7 @@ class SelenaSplitTrainManager(TrainManager):
         block = int(round(bar_length * progress))
         message += '[{}]'.format('=' * block + ' ' * (bar_length - block))
         message += '| {}: '.format(self.epoch_stats_tracker.get_stage().upper())
-        metrics = {}
-        if is_rank0():
-            metrics = self.epoch_stats_tracker._require_active_stage().current_avgs()
+        metrics = self.epoch_stats_tracker._require_active_stage().current_avgs()
         message = self.append_metrics(message, metrics)
         message = self.append_lr(message)
         message = self.append_times(message)

@@ -105,11 +105,6 @@ class ESAM(BaseOptimizerStateMixin, torch.optim.Optimizer):
         finally:
             for p in skipped:
                 p.requires_grad_(True)
-        if torch.distributed.is_available() and torch.distributed.is_initialized():
-            # DDP expects every trainable parameter's hook on each backward. Parameters skipped by the
-            # stochastic forward contribute zero locally, so ranks can still reduce the full gradient together.
-            for p in skipped:
-                loss = loss + 0 * p.sum()
         loss.mean().backward()
         self.first_step(zero_grad=True)
         if l_before.dim() == 0:

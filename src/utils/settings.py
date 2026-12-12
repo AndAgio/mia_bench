@@ -140,9 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--defender_epochs', type=int, default=None,
                                 help="Max number of epochs to train" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--defender_batch_size', type=int, required=False, default=None,
-                                help="Batch size for training. With --distributed, the global batch: each GPU takes an "
-                                     "equal share, so it must be divisible by the number of GPUs"
-                                     + UNSET_TRAINING_DEFAULT)
+                                help="Batch size for training" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--defender_loss', type=str, required=False, default='crossentropy',
                                 help='loss to be used for training', choices=['crossentropy'])
         parser.add_argument('--perf_metrics', type=str, nargs="+", required=False, default=['accuracy'],
@@ -346,8 +344,6 @@ def build_parser() -> argparse.ArgumentParser:
         # Hardware related settings
         parser.add_argument("--device", default='0',
                                 help="Set to 0 or 1 to enable CUDA training, cpu otherwise")
-        parser.add_argument("--distributed", action="store_true", default=False,
-                                help="Train on several GPUs with DDP, launched with torchrun. The batch sizes stay the global ones",)
         
         # Folders parameters
         parser.add_argument('--datasets_folder', type=pathlib.Path, default=DEFAULT_DATASETS_FOLDER,
@@ -532,9 +528,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--attacker_epochs', type=int, default=None,
                                 help="Max number of epochs to train" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--attacker_batch_size', type=int, required=False, default=None,
-                                help="Batch size for training. With --distributed, the global batch: each GPU takes an "
-                                     "equal share, so it must be divisible by the number of GPUs"
-                                     + UNSET_TRAINING_DEFAULT)
+                                help="Batch size for training" + UNSET_TRAINING_DEFAULT)
         parser.add_argument('--attacker_loss', type=str, required=False, default='crossentropy',
                                 help='loss to be used for training', choices=['crossentropy'])
         parser.add_argument('--attacker_lr', type=float, required=False, default=None,

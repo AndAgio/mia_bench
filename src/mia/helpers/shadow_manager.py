@@ -11,7 +11,7 @@ from src.data.helpers import MultiDatasets
 from src.mia.helpers.auditing_data_manager import AuditingDatasetManager
 from src.mia.helpers.calibration_data_manager import CalibrationDatasetManager
 from src.utils.configs import ShadowDataConfigs, TrainConfigs, ModelConfigs
-from src.utils.log import Loggable, MyLogger, get_logger
+from src.utils.log import Loggable, MyLogger, get_logger, logging_crashes
 
 
 def release_accelerator_memory():
@@ -86,18 +86,20 @@ class ShadowManager(Loggable):
                                            f"train on the class labels, labels mode 'original'!")
         logger = get_logger(name='{} shadow {}'.format(self.logger.name, id),
                             log_folder=self.logger.get_folder(),
-                            mode=self.logger.get_mode())
-        train_manager = TrainManager(train_configs=train_configs,
-                                    name='shadow_{}'.format(id),
-                                    logger=logger)
-        dataset = self.shadow_data.get(index=id, labels=labels_mode)
-        wrapped_dataset = MultiDatasets([dataset], ids=['train'])
-        train_manager.initialize_train(dataset=wrapped_dataset,
-                                        model=self.shadow_models.get(index=id),
-                                        configs=train_configs)
-        model = train_manager.train(return_best_model=False,
-                                    return_last_model=True,
-                                    return_stats=False)
+                            mode=self.logger.get_mode(),
+                            catch_crashes=False)
+        with logging_crashes(logger, self.logger):
+            train_manager = TrainManager(train_configs=train_configs,
+                                        name='shadow_{}'.format(id),
+                                        logger=logger)
+            dataset = self.shadow_data.get(index=id, labels=labels_mode)
+            wrapped_dataset = MultiDatasets([dataset], ids=['train'])
+            train_manager.initialize_train(dataset=wrapped_dataset,
+                                            model=self.shadow_models.get(index=id),
+                                            configs=train_configs)
+            model = train_manager.train(return_best_model=False,
+                                        return_last_model=True,
+                                        return_stats=False)
         self.shadow_models.update(index=id,
                                 model=model)
         del train_manager
@@ -194,16 +196,18 @@ class ShadowManager(Loggable):
         assert isinstance(dataset, MultiDatasets), f"Expected dataset to be of type MultiDatasets, got {type(dataset)} instead when trying to train shadow model with ID {id} on given dataset!"
         logger = get_logger(name='{} shadow {}'.format(self.logger.name, id),
                             log_folder=self.logger.get_folder(),
-                            mode=self.logger.get_mode())
-        train_manager = TrainManager(train_configs=train_configs,
-                                    name='shadow_{}'.format(id),
-                                    logger=logger)
-        train_manager.initialize_train(dataset=dataset,
-                                        model=self.shadow_models.get(index=id),
-                                        configs=train_configs)
-        model = train_manager.train(return_best_model=False,
-                                    return_last_model=True,
-                                    return_stats=False)
+                            mode=self.logger.get_mode(),
+                            catch_crashes=False)
+        with logging_crashes(logger, self.logger):
+            train_manager = TrainManager(train_configs=train_configs,
+                                        name='shadow_{}'.format(id),
+                                        logger=logger)
+            train_manager.initialize_train(dataset=dataset,
+                                            model=self.shadow_models.get(index=id),
+                                            configs=train_configs)
+            model = train_manager.train(return_best_model=False,
+                                        return_last_model=True,
+                                        return_stats=False)
         self.shadow_models.update(index=id,
                                 model=model)
         del train_manager

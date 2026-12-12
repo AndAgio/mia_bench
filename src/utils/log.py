@@ -1,6 +1,7 @@
 import os
 import sys
 import logging
+import contextlib
 import datetime
 import traceback
 from typing import Union
@@ -11,18 +12,24 @@ from src.utils.configs import LogConfigs
 LOG_FORMAT = '%(asctime)s | %(levelname)9s | %(message)s'
 
 
-def get_logger(name: str, log_folder: str, mode: str = 'smart'):
-    """Return a logger. 'smart' writes to the console and to <log_folder>/<name>/<name>.log, uncaught exceptions
-    included; 'dumb' only prints."""
+def get_logger(name: str, log_folder: str, mode: str = 'smart', catch_crashes: bool = True):
+    """Return a logger. 'smart' writes to the console and to <log_folder>/<name>/<name>.log; 'dumb' only prints.
+
+    With catch_crashes, a smart logger also writes the error that ends the process (an uncaught exception), with its
+    traceback, to its file and the console: the defender's and the attacker's loggers do. The loggers of the models
+    that a side trains leave it to the side's logger (catch_crashes False), and log their own errors with
+    logging_crashes.
+    """
     if mode == 'smart':
         log_folder = os.path.join(log_folder, name)
         my_logger = SmartLogger(name, verbose=False, log_dir=log_folder)
 
-        def handle_exception(exc_type, exc_value, exc_traceback):
-            """Log an uncaught exception, with its traceback, to the log file and the console."""
-            my_logger.exception("Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback))
+        if catch_crashes:
+            def handle_exception(exc_type, exc_value, exc_traceback):
+                """Log an uncaught exception, with its traceback, to the log file and the console."""
+                my_logger.exception("Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback))
 
-        sys.excepthook = handle_exception
+            sys.excepthook = handle_exception
 
         return my_logger
     elif mode == 'dumb':
@@ -51,6 +58,21 @@ def print_to_stderr(msg, *args, **kwargs):
         elif not isinstance(exc_info, tuple):
             exc_info = sys.exc_info()
         traceback.print_exception(*exc_info, file=sys.stderr)
+
+
+@contextlib.contextmanager
+def logging_crashes(model_logger, side_logger):
+    """Write an error that ends the block, with its traceback, into the log of the model being trained, and name the
+    model and its log in the side's log. The error then goes on, and the side's logger writes it when it ends the
+    process (get_logger)."""
+    try:
+        yield
+    except BaseException as error:
+        model_logger.error_to_file(f'Stopped by {type(error).__name__}: {error}', exc_info=True)
+        log_file = model_logger.get_log_file() if model_logger.get_mode() == 'smart' else None
+        where = f'; its log: {log_file}' if log_file else ''
+        side_logger.print_it(f'{model_logger.name} stopped by {type(error).__name__}{where}')
+        raise
 
 
 class LabelFormatter(logging.Formatter):
@@ -124,6 +146,9 @@ class DumbLogger:
     def get_folder(self):
         """Return None: the logger writes no file."""
         return None
+
+    def error_to_file(self, msg, *args, **kwargs):
+        """Do nothing: the logger writes no file."""
     
     def get_mode(self):
         """Return 'dumb'."""
@@ -226,8 +251,33 @@ class SmartLogger(logging.getLoggerClass()):
         return len([h for h in self.handlers if type(h) == logging.StreamHandler]) > 0
 
     def has_file_handler(self):
-        """Return whether the logger writes to a file."""
-        return len([h for h in self.handlers if isinstance(h, logging.FileHandler)]) > 0
+        """Return whether the logger writes to its log file. A file added with add_extra_file does not count."""
+        return self.file_handler is not None and self.file_handler in self.handlers
+
+    def add_extra_file(self, path: str, mode: str = 'a') -> logging.FileHandler:
+        """Write every line to the file at path as well, from now until remove_extra_file: after its lines (mode
+        'a') or in place of them (mode 'w'). Return the file's handler."""
+        handler = logging.FileHandler(path, mode=mode)
+        handler.setLevel(logging.DEBUG)
+        handler.setFormatter(LabelFormatter(self.label))
+        self.addHandler(handler)
+        return handler
+
+    def remove_extra_file(self, handler: logging.FileHandler):
+        """Stop writing to a file that add_extra_file added, and close it."""
+        self.removeHandler(handler)
+        handler.close()
+
+    def error_to_file(self, msg, *args, **kwargs):
+        """Log an error to the log file only, e.g. with its traceback (exc_info=True), when the console shows it
+        elsewhere."""
+        had_console = self.has_console_handler()
+        self.disable_console_output()
+        try:
+            super().error(msg, *args, **kwargs)
+        finally:
+            if had_console:
+                self.enable_console_output()
 
     def disable_console_output(self):
         """Stop writing to the console."""

@@ -83,13 +83,13 @@ class WeightedSmoothingTrainManager(TrainManager):
 
     def sample_prediction_noise(self, predictions):
         """Return Gaussian noise of standard deviation sigma_noise with the shape and device of the predictions."""
-        # Use a private CPU generator for CPU/CUDA/MPS compatibility. Rank-specific
-        # streams stay independent of the shared model/dropout RNG. Restart each
-        # epoch deterministically, so epoch-boundary checkpoint resumes reproduce
-        # every rank's noise without storing rank-local state in rank-0 checkpoints.
-        key = (self.seed, self.epoch, self.global_rank)
+        # A private CPU generator, for CPU/CUDA/MPS compatibility, keeps the noise independent of the model's and
+        # dropout's random numbers. It restarts each epoch from the seed and the epoch, so that a training continued
+        # from a checkpoint draws the same noise. The ':0' of the generator's seed stays from when trainings could run
+        # on several GPUs (it was the process's number): without it, every training would draw other noise.
+        key = (self.seed, self.epoch)
         if getattr(self, '_noise_generator_key', None) != key:
-            noise_seed = int.from_bytes(hashlib.sha256(f'{key[0]}:{key[1]}:{key[2]}'.encode()).digest()[:8], 'big')
+            noise_seed = int.from_bytes(hashlib.sha256(f'{key[0]}:{key[1]}:0'.encode()).digest()[:8], 'big')
             self._noise_generator = torch.Generator(device='cpu').manual_seed(noise_seed)
             self._noise_generator_key = key
         return torch.randn(predictions.shape, dtype=predictions.dtype, device='cpu',
@@ -100,16 +100,13 @@ class WeightedSmoothingTrainManager(TrainManager):
         # reset epoch stats and per-epoch profiler
         self.reset_epoch_stats(phase='train')
         self.model.train()
-        if self.distributed:
-            self.train_loader.sampler.set_epoch(self.epoch)
         if self.epoch <= self.weighted_smoothing_configs.plain_epochs:
             for batch_idx, (inputs, targets, _, _) in enumerate(self.train_loader):
                 # Standard training for the first plain_epochs
                 self.train_step(inputs, targets, batch_idx=batch_idx, total_batches=len(self.train_loader))
         else:
             # Weighted Smoothing training after plain_epochs
-            # The existing loader already yields local sample indices and, in DDP,
-            # uses the rank's distributed sampler.
+            # The existing loader already yields local sample indices.
             self.indexed_train_loader = self.train_loader
             self.compute_weights()
             self.normalize_weights()
@@ -119,7 +116,6 @@ class WeightedSmoothingTrainManager(TrainManager):
 
         self.logger.set_logger_newline(console_only=True)
         
-        self.epoch_stats_tracker.ddp_reduce_current_stage()
         train_summary = self.epoch_stats_tracker.stage_end()
 
         message = self.build_message_for_stage_end(stage_summary=train_summary)

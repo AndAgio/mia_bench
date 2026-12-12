@@ -9,7 +9,7 @@ from src.data.helpers import MultiDatasets
 from src.mia.attacks.base_mia import BaseMIA, MembershipScores
 from src.mia.helpers.shadow_manager import ShadowManager
 from src.utils.configs import AttackerConfigs, OptimizerConfigs, SchedulerConfigs, TrainConfigs
-from src.utils.log import get_logger
+from src.utils.log import get_logger, logging_crashes
 from src.utils import convert_to_hms
 from typing import Union
 import time
@@ -108,17 +108,19 @@ class QuantileMIA(BaseMIA):
         start = time.time()
         logger = get_logger(name='{} quantile regressor'.format(self.logger.name),
                             log_folder=self.logger.get_folder(),
-                            mode=self.logger.get_mode())
-        train_manager = TrainManager(train_configs=train_config,
-                                    name='quantile regressor',
-                                    logger=logger)
-        train_manager.initialize_train(dataset=quantile_dataset,
-                                        model=self.shadow_manager.get_model(index=0),
-                                        configs=train_config)
-        quantile_model = train_manager.train(extra_configs={'quantiles': self.quantile},
-                                            return_best_model=True,
-                                            return_last_model=False,
-                                            return_stats=False)
+                            mode=self.logger.get_mode(),
+                            catch_crashes=False)
+        with logging_crashes(logger, self.logger):
+            train_manager = TrainManager(train_configs=train_config,
+                                        name='quantile regressor',
+                                        logger=logger)
+            train_manager.initialize_train(dataset=quantile_dataset,
+                                            model=self.shadow_manager.get_model(index=0),
+                                            configs=train_config)
+            quantile_model = train_manager.train(extra_configs={'quantiles': self.quantile},
+                                                return_best_model=True,
+                                                return_last_model=False,
+                                                return_stats=False)
         self.shadow_manager.update_model(index=0,
                                         model=quantile_model)
         # The attacker's own estimate of its false-positive rate: its validation samples are known non-members.

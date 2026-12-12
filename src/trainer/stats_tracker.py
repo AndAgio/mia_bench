@@ -4,23 +4,11 @@ import time
 from dataclasses import dataclass
 from typing import Dict, Callable, Union, Sequence, Optional, List, Any, Tuple
 import torch
-import torch.distributed as dist
 import numpy as np
 
 
 Number = Union[float, int]
 TensorOrSeq = Union[torch.Tensor, Sequence[torch.Tensor], Sequence[Number]]
-
-def _dist_ready() -> bool:
-    """Return whether a DDP process group is running."""
-    return (dist is not None) and dist.is_available() and dist.is_initialized()
-
-def _collective_device() -> torch.device:
-    """Return the device of DDP's reductions: the current GPU with NCCL, else the CPU."""
-    # NCCL requires CUDA; Gloo reductions use CPU, including on hosts with MPS.
-    if _dist_ready() and dist.get_backend() == 'nccl':
-        return torch.device('cuda', torch.cuda.current_device())
-    return torch.device('cpu')
 
 @dataclass
 class StageSummary:
@@ -69,9 +57,7 @@ def _to_float_scalar(x: Union[float, torch.Tensor]) -> float:
     return float(x)
 
 class _StageStats:
-    """The meters and timing of one stage of an epoch. Under DDP, ddp_reduce_meters averages the meters over the
-    ranks, and ddp_reduce_timing takes the slowest rank's time (op 'max') or their mean.
-    """
+    """The meters and timing of one stage of an epoch."""
     def __init__(
         self,
         stage: str,
@@ -182,40 +168,6 @@ class _StageStats:
         """Return each meter's last value."""
         return {name: meter.val for name, meter in self.meters.items()}
 
-    # ---- DDP reductions ----
-    def ddp_reduce_meters(self) -> None:
-        """
-        All-reduce (SUM) the meters' sums and counts across ranks.
-        After this, .avg is a true global average.
-        """
-        if not _dist_ready():
-            return
-        dev = _collective_device()
-        for m in self.meters.values():
-            t = torch.tensor([m.sum, m.count], dtype=torch.float64, device=dev)
-            dist.all_reduce(t, op=dist.ReduceOp.SUM)
-            m.sum = float(t[0].item())
-            m.count = int(t[1].item())
-
-    def ddp_reduce_timing(self, op: str = "max") -> None:
-        """
-        Consolidate stage_time_sec across ranks via all-reduce:
-            - op='max' → reflect the slowest worker (recommended).
-            - op='mean' → average times across ranks (optional).
-        """
-        if not _dist_ready():
-            return
-        if self._stage_time_sec is None:
-            # If not measured yet, force measurement
-            self.end()
-        dev = _collective_device()
-        t = torch.tensor([self._stage_time_sec], dtype=torch.float64, device=dev)
-        reduce_op = dist.ReduceOp.MAX if op == "max" else dist.ReduceOp.SUM
-        dist.all_reduce(t, op=reduce_op)
-        if op == "mean":
-            t = t / dist.get_world_size()
-        self._stage_time_sec = float(t.item())
-
     def finalize(self) -> StageSummary:
         """Return the stage's summary: its metrics' averages, its time and its throughput."""
         if self._stage_time_sec is None:
@@ -252,9 +204,7 @@ class _StageStats:
 class EpochStats:
     """Tracks one epoch and its stages (train, val, test): per-batch metrics and timing, and a summary per stage.
 
-    A stage starts with stage_begin and ends with stage_end; finalize_epoch returns the epoch's summary. Under DDP,
-    ddp_reduce_current_stage or ddp_reduce_all_stages average the meters over the ranks and take the slowest rank's
-    times, and ddp_consolidate_epoch_time does the same for the epoch's time.
+    A stage starts with stage_begin and ends with stage_end; finalize_epoch returns the epoch's summary.
     """
     def __init__(self):
         """Start an epoch with no stage."""
@@ -284,35 +234,9 @@ class EpochStats:
         """Return the epoch's time, once it has ended."""
         return self._epoch_time_sec
     
-    def get_current_running_time(self, op: str = "max") -> float:
-        """Return the time since the epoch started, the slowest rank's under DDP (op 'max') or their mean."""
-        if not _dist_ready():
-            return time.perf_counter() - self._epoch_t0
-        dev = _collective_device()
-        t = torch.tensor([time.perf_counter() - self._epoch_t0], dtype=torch.float64, device=dev)
-        reduce_op = dist.ReduceOp.MAX if op == "max" else dist.ReduceOp.SUM
-        dist.all_reduce(t, op=reduce_op)
-        if op == "mean":
-            t = t / dist.get_world_size()
-        return float(t.item())
-
-    def ddp_consolidate_epoch_time(self, op: str = "max") -> None:
-        """
-        Consolidate epoch_time_sec across ranks.
-        - 'max' reflects slowest worker (recommended).
-        - 'mean' averages across ranks.
-        """
-        if not _dist_ready():
-            return
-        if self._epoch_time_sec is None:
-            self.epoch_end()
-        dev = _collective_device()
-        t = torch.tensor([self._epoch_time_sec], dtype=torch.float64, device=dev)
-        reduce_op = dist.ReduceOp.MAX if op == "max" else dist.ReduceOp.SUM
-        dist.all_reduce(t, op=reduce_op)
-        if op == "mean":
-            t = t / dist.get_world_size()
-        self._epoch_time_sec = float(t.item())
+    def get_current_running_time(self) -> float:
+        """Return the time since the epoch started."""
+        return time.perf_counter() - self._epoch_t0
 
     # ---- stages ----
     def stage_begin(
@@ -369,22 +293,6 @@ class EpochStats:
         """Return the active stage's last batch figures, for the log."""
         return self._require_active_stage().batch_log_dict()
 
-    # ---- DDP hooks ----
-    def ddp_reduce_current_stage(self) -> None:
-        """Average the active stage's meters over the DDP ranks, and take the slowest rank's time."""
-        if self._current_stage is None:
-            return
-        self._stages[self._current_stage].ddp_reduce_meters()
-        self._stages[self._current_stage].ddp_reduce_timing(op="max")
-
-    def ddp_reduce_all_stages(self) -> None:
-        """Average every stage's meters over the DDP ranks, and take the slowest rank's times."""
-        if not _dist_ready():
-            return
-        for st in self._stages.values():
-            st.ddp_reduce_meters()
-            st.ddp_reduce_timing(op="max")
-
     # ---- finalize ----
     def finalize_epoch(self, epoch: int) -> EpochSummary:
         """End the epoch, return its summary and reset the stats for the next one."""
@@ -415,8 +323,7 @@ class EpochStats:
 
 class TrainStats:
     """Tracks a whole training: each epoch's summary, the best epoch by a metric of a stage, and the training time,
-    which a checkpoint saves and restores (to_checkpoint_dict, load_from_checkpoint_dict). Under DDP, the metrics are
-    averaged over the ranks in EpochStats before an epoch is added.
+    which a checkpoint saves and restores (to_checkpoint_dict, load_from_checkpoint_dict).
     """
     def __init__(self, stage_to_track_best: str = 'train', metric_to_track_best: str = 'loss', best_record: float = np.inf, best_epoch: int = 0, mode_to_track_best: str = 'min') -> None:
         """Start an empty history, tracking the best epoch by a metric of a stage, at its minimum or maximum."""
@@ -461,24 +368,15 @@ class TrainStats:
             return self._timer_sec
         return self._timer_sec + (time.perf_counter() - self._timer_t0)
     
-    def get_current_running_time(self, op: str = "max") -> float:
-        """Return the training time, the slowest rank's under DDP (op 'max') or their mean."""
+    def get_current_running_time(self) -> float:
+        """Return the training time, the earlier runs' included."""
         # Compute full total time including accumulated and current running interval
         if self._timer_t0 is None:
             total = float(self._timer_sec)
         else:
             total = float(self._timer_sec + (time.perf_counter() - self._timer_t0))
 
-        if not _dist_ready():
-            return total
-
-        dev = _collective_device()
-        t = torch.tensor([total], dtype=torch.float64, device=dev)
-        reduce_op = dist.ReduceOp.MAX if op == "max" else dist.ReduceOp.SUM
-        dist.all_reduce(t, op=reduce_op)
-        if op == "mean":
-            t = t / dist.get_world_size()
-        return float(t.item())
+        return total
 
     # ----- history & best -----
     def add_epoch_summary(self, summary: EpochSummary) -> None:
