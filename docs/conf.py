@@ -584,6 +584,171 @@ for name, prefixes in METHOD_OPTIONS.items():
     write_generated(f'options_{name}.md', option_table(prefixes))
 
 
+# ---- The metrics of a result (docs/guide/results.md) ----
+# The page's tables, by group: each metric and what it holds. Their names are read from the code that records them,
+# and the build fails if a metric is missing here or no longer recorded.
+RESULT_METRICS = {
+    'The attack, whatever the decision rule': {
+        'auc': 'Area under the ROC curve of the scores on the auditing samples.',
+        'tpr_at_fpr_0.001': 'Highest true-positive rate at a false-positive rate of at most 0.1%, on the ROC curve.',
+        'tpr_at_fpr_0.01': 'The same at most 1%.',
+        'tpr_at_fpr_0.1': 'The same at most 10%.',
+        'membership_advantage': 'Highest TPR - FPR over all thresholds of the ROC curve.',
+        'tpr': 'The ROC curve: its true-positive rates.',
+        'fpr': 'Its false-positive rates.',
+        'roc': 'Its score thresholds.',
+    },
+    'The decisions': {
+        'attack_accuracy': 'Share of the auditing samples whose membership the decisions get right.',
+        'balanced_accuracy': 'Mean of the recall and the specificity.',
+        'precision': 'Share of the samples decided members that are members.',
+        'recall': 'Share of the members decided members (the true-positive rate).',
+        'f1': 'Harmonic mean of the precision and the recall.',
+        'specificity': 'Share of the non-members decided non-members (the true-negative rate).',
+        'true_positives': 'Members decided members.',
+        'true_negatives': 'Non-members decided non-members.',
+        'false_positives': 'Non-members decided members.',
+        'false_negatives': 'Members decided non-members.',
+        'recovered_member_count': 'The true positives, by another name.',
+        'decision_source': ('The rule the decisions come from: `attack`, `calibrated` or `oracle`; `calibrated` when '
+                            'the attack rule falls back to it.'),
+        'decision_threshold': ('The rule\'s threshold, on the scores (OSLO\'s: its tau); unset for the attack\'s own '
+                               'decisions.'),
+        'calibration_fpr': 'The false-positive rate allowed on the calibration samples, with the calibrated rule.',
+    },
+    'The auditing samples': {
+        'n_audit_samples': 'Number of auditing samples.',
+        'n_members': 'How many of them are members.',
+        'n_non_members': 'How many are non-members.',
+        'correctly_identified_ids': 'Original indices of the samples whose membership the decisions get right.',
+        'recovered_member_ids': 'Of the members decided members.',
+        'correctly_rejected_non_member_ids': 'Of the non-members decided non-members.',
+        'false_positive_ids': 'Of the non-members decided members.',
+        'missed_member_ids': 'Of the members decided non-members.',
+        'per_sample': ('One entry per auditing sample, as in `membership_predictions.jsonl`: original index, '
+                       'membership, score, decision, class, and whether the target classifies it correctly.'),
+    },
+    'By class and by the target\'s correctness': {
+        'per_class': ('The metrics above for the auditing samples of each class: counts, decision metrics, AUC and '
+                      'TPR at each FPR. A class with only members or only non-members has no AUC.'),
+        'macro_class_auc': 'Mean AUC over the classes.',
+        'worst_class_auc': 'Highest class AUC: the class the attack exposes most.',
+        'best_class_auc': 'Lowest class AUC.',
+        'worst_class_auc_label': 'The class with the highest AUC.',
+        'worst_class_tpr_at_fpr_0.001': 'Highest class TPR at an FPR of at most 0.1%.',
+        'worst_class_tpr_at_fpr_0.01': 'The same at most 1%.',
+        'worst_class_tpr_at_fpr_0.1': 'The same at most 10%.',
+        'by_model_correctness': ('The same metrics for the samples that the defended target classifies correctly '
+                                 '(`correct`) and wrongly (`incorrect`).'),
+    },
+    'The target model': {
+        'model_accuracy': 'Accuracy of the defended target on the defender\'s test set.',
+        'model_accuracy_split': 'The set `model_accuracy` is measured on: `test`.',
+        'model_train_accuracy': 'Accuracy of the defended target on its training set.',
+        'model_test_accuracy': 'Its accuracy on the test set.',
+        'model_train_loss': 'Its mean loss on the training set.',
+        'model_test_loss': 'Its mean loss on the test set.',
+        'accuracy_generalization_gap': 'Training accuracy minus test accuracy.',
+        'loss_generalization_gap': 'Test loss minus training loss.',
+        'training_best_metric': 'Best value of the metric tracked during the target\'s training.',
+        'training_best_metric_name': 'That metric\'s name.',
+        'training_best_stage': 'The set it is measured on.',
+        'training_best_epoch': 'The epoch it was reached at.',
+        'privacy_epsilon': 'The epsilon of a defense with a formal guarantee (DP-SGD); unset for the others.',
+        'privacy_delta': 'Its delta.',
+    },
+    'Cost': {
+        'defender_training_seconds': ('Time to train the target, counted as from scratch: a reused training counts '
+                                      'the time it took when it ran.'),
+        'defense_application_seconds': 'Time to apply a defense to the trained target.',
+        'attack_optimization_seconds': ('Time the attack takes to prepare, e.g. to train its shadow models, counted '
+                                        'the same way.'),
+        'attack_evaluation_seconds': 'Time to score the calibration and auditing samples and make the decisions.',
+        'target_model_queries_total': 'Samples sent to the target while scoring the auditing samples.',
+        'target_model_queries_calibration': 'Samples sent to it while scoring the calibration samples.',
+        'target_model_queries_mean_per_audit_sample': 'The first, per auditing sample.',
+        'audit_samples_per_evaluation_second': 'Auditing samples per second of `attack_evaluation_seconds`.',
+        'configured_max_queries_per_sample': ('The attack\'s query budget per sample, for the attacks that have '
+                                              'one; unset for the others.'),
+        'recovered_members_per_1000_target_queries': 'True positives per 1,000 queries to the target.',
+        'shadow_model_count': 'Shadow models the attack trained or reused.',
+        'shadow_samples_per_dataset': 'Samples in each shadow dataset; unset for attacks without them.',
+        'reference_population_size': 'The population that RobustMIA and Attack-P compare with; unset for the others.',
+        'process_peak_memory_mb': 'Peak memory of the process, in MB.',
+        'cuda_peak_memory_mb': 'Peak GPU memory, in MB; unset without CUDA.',
+    },
+    'The settings': {
+        'attacker_mode': 'The attack (`--attacker_mode`).',
+        'defender_mode': 'The defense (`--defender_mode`).',
+        'defender_model_name': 'The target\'s architecture.',
+        'attacker_configuration': 'The attack\'s settings, with the paper values that unset options take.',
+        'defense_configuration': 'The defense\'s settings, the same way.',
+        'defender_training_configuration': 'The target\'s training settings, without the seed, device and folders.',
+        'attacker_training_configuration': 'The training settings of the attacker\'s models, the same way.',
+        'dataset_name': 'The dataset.',
+        'defender_split': 'Share of the dataset given to the defender.',
+        'attacker_split': 'Share given to the attacker.',
+        'audit_in_percentage': 'Share of members among the auditing samples, between 0 and 1.',
+        'configured_audit_samples': 'Auditing samples asked for (`--n_auditing_samples`).',
+        'configured_shadow_datasets': 'Shadow datasets drawn.',
+        'configured_calibration_samples': 'Calibration samples held out; a share given on the command line becomes a '
+                                          'number.',
+        'seed': 'The seed of the run (`--seed`).',
+    },
+}
+
+
+def recorded_metrics() -> set:
+    """Return the names of the metrics that a run records, read from the code: the results of compute_stats, the
+    metrics that the attacks set, and the run's metrics in run.py."""
+    names = set()
+    for path in (REPO / 'src' / 'mia' / 'attacks').rglob('*.py'):
+        for node in ast.walk(ast.parse(path.read_text())):
+            # The results dict of compute_stats.
+            if isinstance(node, ast.FunctionDef) and node.name == 'compute_stats':
+                for statement in ast.walk(node):
+                    if (isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Dict)
+                            and any(getattr(target, 'id', None) == 'results' for target in statement.targets)):
+                        names.update(ast.literal_eval(key) for key in statement.value.keys)
+            # A metric set by name, e.g. set_result(params, 'calibration_fpr', fpr).
+            if (isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'set_result'
+                    and len(node.args) > 1 and isinstance(node.args[1], ast.Constant)):
+                names.add(node.args[1].value)
+    for node in ast.walk(ast.parse((REPO / 'run.py').read_text())):
+        if isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'add_run_metrics':
+            names.update(keyword.arg for keyword in node.keywords)
+    return names
+
+
+def metrics_tables() -> str:
+    """Return a table of the metrics of each group in RESULT_METRICS, after checking them against the code."""
+    described = {name for group in RESULT_METRICS.values() for name in group}
+    recorded = recorded_metrics()
+    assert not recorded - described, f'describe these metrics in RESULT_METRICS: {sorted(recorded - described)}'
+    assert not described - recorded, f'no longer recorded, remove from RESULT_METRICS: {sorted(described - recorded)}'
+    lines = []
+    for title, metrics in RESULT_METRICS.items():
+        lines += [f'### {title}', '', '| Metric | Holds |', '|---|---|']
+        for name, description in metrics.items():
+            assert '|' not in description, f'the description of {name} contains "|"'
+            lines.append(f'| `{name}` | {description} |')
+        lines.append('')
+    return '\n'.join(lines)
+
+
+write_generated('result_metrics.md', metrics_tables())
+summarize_module = 'summarize_results.py'
+myst_substitutions.update({
+    'aggregated_metrics': ', '.join(f'`{name}`' for name in module_constant(summarize_module, 'AGGREGATE_METRICS')),
+    'id_choices': ', '.join(f'`{name}`' for name in dict_keys(summarize_module, 'ID_FIELDS')),
+})
+# The FPR step of the default auditing samples. The page says that the TPR at 0.1% FPR then allows no false positive.
+default_non_members = round(cli_default('n_auditing_samples') * (1 - cli_default('audit_in_perc')))
+assert 1 / default_non_members > 0.001, 'update the Metrics section of docs/guide/results.md: the FPR step is finer'
+myst_substitutions.update({'default_non_members': f'{default_non_members:,}',
+                           'default_fpr_step': f'{1 / default_non_members:.1%}'})
+
+
 # ---- API reference: one page per class, generated into reference/api/<section>/ and not committed ----
 # The classes of each section, in the order of its table. Each section has its page, reference/api/<section>.md.
 # Helper classes, such as HampLoss, are left out.
@@ -680,6 +845,23 @@ API_SECTIONS = {
         'src.trainer.checkpoints.CheckpointManager',
         'src.trainer.stats_tracker.TrainStats',
         'src.trainer.stats_tracker.EpochStats',
+    ],
+    'settings': [
+        'src.utils.configs.ExperimentConfigs',
+        'src.utils.configs.DefenderConfigs',
+        'src.utils.configs.AttackerConfigs',
+        'src.utils.configs.FullDataConfigs',
+        'src.utils.configs.DatasetConfigs',
+        'src.utils.configs.ModelConfigs',
+        'src.utils.configs.TrainConfigs',
+        'src.utils.configs.OptimizerConfigs',
+        'src.utils.configs.SchedulerConfigs',
+        'src.utils.configs.EvaluationConfigs',
+        'src.utils.configs.LogConfigs',
+        'src.utils.settings.SettingsParser',
+        'src.utils.log.SmartLogger',
+        'src.utils.log.Loggable',
+        'src.utils.locks.FileLock',
     ],
     'experiment': [
         'src.mia.helpers.auditing_data_manager.AuditingDatasetManager',

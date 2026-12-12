@@ -9,14 +9,17 @@ defense. To install it and run a first experiment, see the [README](https://gith
 - [Models](guide/models.md): the architectures, the image sizes they take, and adding one
 - [Optimizers and schedules](guide/optimizers.md): the sharpness-aware optimizers, their settings, and the learning
   rate schedules
-- [Reusing trained models](guide/reuse.md): where runs store their models, the run keys, `--retrain`, attacking a trained defender, jobs running at the same time, and the version check
+- [Reusing trained models](guide/reuse.md): where runs store their models, the run keys, `--retrain`, attacking a
+  trained defender, jobs running at the same time, and the version check
+- [Results and logs](guide/results.md): the result files, the metrics, and printing and aggregating results with
+  `summarize_results.py`
 - [Defenses](defenses/index.md)
 - [Attacks](attacks/index.md), and the [decision rules](attacks/decision_rules.md) that turn their scores into
   decisions, by default the same for every attack or, with `--decision_rule attack`, as in each attack's paper
 - [Command-line options](reference/cli.md)
 - [Training defaults](reference/training.md)
 - [API reference](reference/api.md)
-- [Documenting a method](contributing.md)
+- [Contributing](contributing.md): adding an option, documenting a method
 
 ```{toctree}
 :hidden:
@@ -27,6 +30,7 @@ guide/datasets
 guide/models
 guide/optimizers
 guide/reuse
+guide/results
 ```
 
 ```{toctree}

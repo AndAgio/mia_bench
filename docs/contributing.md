@@ -1,4 +1,22 @@
-# Documenting a method
+# Contributing
+
+## Adding an option
+
+An option goes from the command line to a method in three steps:
+
+1. Add it to `build_parser`, in `src/utils/settings.py`. Name it after its method, `--defender_<method>_<name>` or
+   `--attacker_<method>_<name>`, and give it a help string without "|", which would end a cell of the generated
+   tables. When the paper picks the value per dataset, leave the default unset.
+2. Add a field to the method's configs in `src/utils/configs.py`, e.g. `HampDefenseConfigs`, and set it in
+   `generate_configs_from_settings`, which fills an unset option with the paper's value for the dataset.
+3. Read it in the method from its configs: `defender_configs.defense` for a defense, `self.attack_configs` for an
+   attack.
+
+The new field enters the run keys by itself: the method's runs train again, and no version needs to change (see
+[Reusing trained models](guide/reuse.md#adding-or-changing-a-method)). The option appears in the table of the
+method's page if its name starts with one of the method's prefixes in `METHOD_OPTIONS` (below).
+
+## Documenting a method
 
 Keep docstrings short: name the paper and point to the method's page. If a line of code makes a choice the paper
 doesn't explain, add a comment there.

@@ -1,7 +1,7 @@
 # API reference
 
-The classes to subclass when adding a defense or an attack, the class behind each method, and the classes that hold an
-experiment's samples and results.
+The classes to subclass when adding a defense or an attack, the class behind each method, the classes that hold an
+experiment's samples and results, and the settings.
 
 | Section | Classes |
 |---|---|
@@ -13,6 +13,7 @@ experiment's samples and results.
 | [Optimizers](api/optimizers.md) | The sharpness-aware optimizers and the learning rate schedulers. |
 | [Training](api/training.md) | The checkpoints and the statistics of a training. |
 | [Experiment](api/experiment.md) | The auditing, calibration and shadow samples, the shadow models, and the results. |
+| [Settings](api/settings.md) | The configs that the command-line settings become, the loggers, and the file locks. |
 
 ```{toctree}
 :hidden:
@@ -25,4 +26,5 @@ api/models
 api/optimizers
 api/training
 api/experiment
+api/settings
 ```

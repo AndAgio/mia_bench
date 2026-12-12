@@ -1,0 +1,93 @@
+# Results and logs
+
+Each run writes its results and logs to its experiment's folder, `outs/experiments/<experiment key>/` (see
+[Reusing trained models](reuse.md) for the keys):
+
+```text
+outs/experiments/<experiment key>/
+├── settings.json                     the settings that the key hashes
+├── results/
+│   ├── results.json                  every metric of every result
+│   ├── summary.json                  the metrics that are single values
+│   ├── summary.csv                   the same, as a table
+│   └── membership_predictions.jsonl  one line per auditing sample
+└── logs/
+    ├── defender/defender.log
+    └── attacker/
+        ├── attacker.log
+        └── attacker shadow 0/attacker shadow 0.log
+```
+
+A later run of the same experiment replaces the results and adds to the logs.
+
+## Results
+
+A run gives one result per decision rule (`--decision_rule`, see [Decision rules](../attacks/decision_rules.md)),
+and for RobustMIA one per value of its `a` too. Each result has `params`, which say which one it is, e.g.
+`{"decision_rule": "calibrated"}`, and its metrics.
+
+- `results.json` lists the results, each with its `params`, all its `metrics` (below) and `meta`, the time it was
+  written.
+- `summary.json` has one row per result: its `params` and the metrics that are single values, with the lists
+  `correctly_identified_ids` and `recovered_member_ids`. `summary.csv` has the same rows without the lists, one
+  column per metric, for a spreadsheet or pandas.
+- `membership_predictions.jsonl` has one line per auditing sample and result: the sample's original index
+  (`dataset_id`, see [Samples keep their original index](experiment.md#samples-keep-their-original-index)), its
+  membership, the attack's score, the decision, whether the decision is right, its class, and whether the target
+  classifies it correctly. One line, shown here over several:
+
+```json
+{"params": {"decision_rule": "calibrated"}, "dataset_id": 19942, "membership_label": 1, "membership": "member",
+ "score": 0.93, "predicted_membership": 1, "correctly_identified": true, "class_label": 11,
+ "model_prediction_correct": true}
+```
+
+To read them in Python:
+
+```python
+import pandas as pd
+
+summary = pd.read_csv('outs/experiments/<experiment key>/results/summary.csv')
+predictions = pd.read_json('outs/experiments/<experiment key>/results/membership_predictions.jsonl', lines=True)
+```
+
+## Metrics
+
+AUC, TPR at a fixed FPR and the membership advantage come from the scores alone. The decision metrics depend on the
+decision rule. With the default {{n_auditing_samples}} auditing samples, {{default_non_members}} of them non-members,
+the false-positive rate moves in steps of {{default_fpr_step}}, so the TPR at 0.1% FPR counts only the thresholds
+with no false positive at all; more auditing samples (`--n_auditing_samples`) make the low-FPR metrics finer.
+
+```{include} ../_generated/result_metrics.md
+```
+
+## Printing and aggregating results
+
+`summarize_results.py` prints the main metrics of each result of an experiment, from its `results` folder or its
+`results.json`:
+
+```bash
+python summarize_results.py outs/experiments/<experiment key>/results
+```
+
+With `--ids`, it also prints the original indices of one group of auditing samples: {{id_choices}}. For example,
+`--ids members` lists the members that the attack found.
+
+To report a mean with a confidence interval, run the same experiment with several seeds (`--seed`, which changes the
+data split, the samples and the trainings), then aggregate the results below a folder:
+
+```bash
+python summarize_results.py outs/experiments --aggregate
+```
+
+`--aggregate` finds every `results.json` below the folder, groups the results whose settings differ only in their
+seed, and writes `aggregate_summary.json` and `aggregate_summary.csv` to the folder (or to `--output-dir`). For each
+group it gives the number of runs, their seeds, and for each of {{aggregated_metrics}} the mean, the sample standard
+deviation and a two-sided 95% Student-t confidence interval, cut to [0, 1] for rates and accuracies. A group of one
+run has a standard deviation of 0.
+
+## Logs
+
+`defender.log` follows the target's training and its defense, `attacker.log` the attack, and each model that the
+attacker trains, such as a shadow model, has a log of its own. The console shows the same messages. A run that reuses
+a trained model says so in its log; the epochs of that training are in the log of the experiment that trained it.
