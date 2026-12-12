@@ -2,10 +2,14 @@ import os
 import sys
 import logging
 import datetime
+import traceback
 from typing import Union
 from src.utils.variables import DEFAULT_LOG_FOLDER
 from src.utils.configs import LogConfigs
-        
+
+# The format of the lines on the console and in the log files.
+LOG_FORMAT = '%(asctime)s | %(levelname)9s | %(message)s'
+
 
 def get_logger(name: str, log_folder: str, mode: str = 'smart'):
     """Return a logger. 'smart' writes to the console and to <log_folder>/<name>/<name>.log, uncaught exceptions
@@ -32,6 +36,36 @@ def get_logger_from_configs(configs: LogConfigs):
     return get_logger(name=configs.name,
                     log_folder=configs.log_folder,
                     mode=configs.log_mode)
+
+
+def print_to_stderr(msg, *args, **kwargs):
+    """Print a message to stderr, with the traceback that a logging call's exc_info names. The other options of the
+    logging calls (stack_info, stacklevel, extra) do not apply to a print and are dropped."""
+    exc_info = kwargs.pop('exc_info', None)
+    for name in ('stack_info', 'stacklevel', 'extra'):
+        kwargs.pop(name, None)
+    print(msg, *args, file=sys.stderr, **kwargs)
+    if exc_info:
+        if isinstance(exc_info, BaseException):
+            exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
+        elif not isinstance(exc_info, tuple):
+            exc_info = sys.exc_info()
+        traceback.print_exception(*exc_info, file=sys.stderr)
+
+
+class LabelFormatter(logging.Formatter):
+    """LOG_FORMAT, with a logger's label, 'MIA <name>', in place of the level name on its INFO lines."""
+    def __init__(self, label: str):
+        """Keep the label of the logger's INFO lines."""
+        super().__init__(LOG_FORMAT)
+        self.label = label
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format the record; an INFO record is formatted as a copy with the label as its level name, so that the
+        record itself stays unchanged."""
+        if record.levelno == logging.INFO:
+            record = logging.makeLogRecord({**record.__dict__, 'levelname': self.label})
+        return super().format(record)
 
 
 class DumbLogger:
@@ -75,17 +109,17 @@ class DumbLogger:
     @staticmethod
     def print_error_to_console(msg, *args, **kwargs):
         """Print error messages to stderr."""
-        return print(msg, *args, file=sys.stderr, **kwargs)
+        return print_to_stderr(msg, *args, **kwargs)
 
     @staticmethod
     def error(msg, *args, **kwargs):
         """Print error messages to stderr (console only for DumbLogger)."""
-        return print(msg, *args, file=sys.stderr, **kwargs)
+        return print_to_stderr(msg, *args, **kwargs)
 
     @staticmethod
     def critical(msg, *args, **kwargs):
         """Print critical error messages to stderr (console only for DumbLogger)."""
-        return print(msg, *args, file=sys.stderr, **kwargs)
+        return print_to_stderr(msg, *args, **kwargs)
     
     def get_folder(self):
         """Return None: the logger writes no file."""
@@ -121,8 +155,9 @@ class SmartLogger(logging.getLoggerClass()):
         super().__init__(name)
         self.setLevel(logging.DEBUG)
 
-        # Add new logging level
-        logging.addLevelName(logging.INFO, 'MIA {}'.format(self.name))
+        # The label of this logger's INFO lines. Its formatters write it: a level name set with logging.addLevelName
+        # would hold for every logger, and label their lines with the name of the last logger made.
+        self.label = 'MIA {}'.format(name)
 
         # Determine verbosity settings
         self.verbose = verbose
@@ -130,7 +165,7 @@ class SmartLogger(logging.getLoggerClass()):
         # Create stream handler for logging to stdout (log all five levels)
         self.stdout_handler = logging.StreamHandler(sys.stdout)
         self.stdout_handler.setLevel(logging.INFO)
-        self.stdout_handler.setFormatter(logging.Formatter('%(asctime)s | %(levelname)9s | %(message)s'))
+        self.stdout_handler.setFormatter(LabelFormatter(self.label))
         self.enable_console_output()
 
         self.file_handler = None
@@ -160,8 +195,7 @@ class SmartLogger(logging.getLoggerClass()):
         """Add a file handler for this logger with the specified `name` (and store the log file
         under `log_dir`)."""
         # Format for file log
-        fmt = '%(asctime)s | %(levelname)9s | %(message)s'
-        formatter = logging.Formatter(fmt)
+        formatter = LabelFormatter(self.label)
 
         if not os.path.exists(self.log_dir):
             try:
@@ -249,7 +283,7 @@ class SmartLogger(logging.getLoggerClass()):
                 self.disable_file_output()
             # Print to console only, format the message like a normal INFO log message but print only to console
             timestamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S,%f')[:-3]
-            level_name = 'MIA {}'.format(self.name)
+            level_name = self.label
             formatted_msg = f'{timestamp} | {level_name:9s} | {msg}'
             print(formatted_msg, *args, **kwargs)
             # Re-enable file output
@@ -279,7 +313,7 @@ class SmartLogger(logging.getLoggerClass()):
                 self.disable_file_output()
             # Print to console only
             timestamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S,%f')[:-3]
-            level_name = 'MIA {}'.format(self.name)
+            level_name = self.label
             formatted_msg = f'{timestamp} | {level_name:9s} | {msg}'
             print(formatted_msg, end='\r', *args, **kwargs)
             # Re-enable file output
@@ -300,7 +334,7 @@ class SmartLogger(logging.getLoggerClass()):
         """Print error messages to stderr (console) and also to log file.
         Note: This method is equivalent to logger.error() for SmartLogger."""
         # Print to stderr for immediate visibility
-        print(msg, *args, file=sys.stderr, **kwargs)
+        print_to_stderr(msg, *args, **kwargs)
         # Also log to file using standard logging mechanism
         if self.has_file_handler():
             # Temporarily set console handler level to prevent duplicate output
@@ -356,7 +390,7 @@ class SmartLogger(logging.getLoggerClass()):
             if self.has_console_handler():
                 self.stdout_handler.setLevel(old_level)
         # Also print to stderr for immediate visibility
-        print(msg, *args, file=sys.stderr, **kwargs)
+        print_to_stderr(msg, *args, **kwargs)
 
     def critical(self, msg, *args, **kwargs):
         """Print critical error messages to stderr (console) and also log to file."""
@@ -372,7 +406,7 @@ class SmartLogger(logging.getLoggerClass()):
             if self.has_console_handler():
                 self.stdout_handler.setLevel(old_level)
         # Also print to stderr for immediate visibility
-        print(msg, *args, file=sys.stderr, **kwargs)
+        print_to_stderr(msg, *args, **kwargs)
 
 
 MyLogger = Union[SmartLogger, DumbLogger]
