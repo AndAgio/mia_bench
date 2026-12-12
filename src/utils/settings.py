@@ -66,10 +66,12 @@ def count_or_share(value: str):
 
 
 def gather_settings():
+        """Return the settings given on the command line."""
         return build_parser().parse_args()
 
 
 def build_parser() -> argparse.ArgumentParser:
+        """Return the parser of the command-line options of run.py, train_defender.py and attack_defender.py."""
         # Training settings
         parser = SettingsParser(description='MIA Benchmarking code')
         

@@ -8,11 +8,14 @@ from src.utils.configs import LogConfigs
         
 
 def get_logger(name: str, log_folder: str, mode: str = 'smart'):
+    """Return a logger. 'smart' writes to the console and to <log_folder>/<name>/<name>.log, uncaught exceptions
+    included; 'dumb' only prints."""
     if mode == 'smart':
         log_folder = os.path.join(log_folder, name)
         my_logger = SmartLogger(name, verbose=False, log_dir=log_folder)
 
         def handle_exception(exc_type, exc_value, exc_traceback):
+            """Log an uncaught exception, with its traceback, to the log file and the console."""
             my_logger.exception("Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback))
 
         sys.excepthook = handle_exception
@@ -25,13 +28,16 @@ def get_logger(name: str, log_folder: str, mode: str = 'smart'):
 
 
 def get_logger_from_configs(configs: LogConfigs):
+    """Return the logger that the configs describe."""
     return get_logger(name=configs.name,
                     log_folder=configs.log_folder,
                     mode=configs.log_mode)
 
 
 class DumbLogger:
+    """A logger that only prints to the console, with the methods of SmartLogger."""
     def __init__(self, name: str):
+        """Keep the logger's name."""
         self.name = name
 
     @staticmethod
@@ -63,6 +69,7 @@ class DumbLogger:
             return print(msg, end='\r', *args, **kwargs)
 
     def set_logger_newline(self, console_only: bool = False):
+        """End the line that print_it_same_line left open."""
         print()
 
     @staticmethod
@@ -81,12 +88,15 @@ class DumbLogger:
         return print(msg, *args, file=sys.stderr, **kwargs)
     
     def get_folder(self):
+        """Return None: the logger writes no file."""
         return None
     
     def get_mode(self):
+        """Return 'dumb'."""
         return 'dumb'
 
 class SmartLogger(logging.getLoggerClass()):
+    """A logger that writes each message, with its time, to the console and to its log file."""
     def __init__(self, name, verbose, log_dir='logs'):
         """Create a custom logger with the specified `name`. When `log_dir` is None, a simple
         console logger is created. Otherwise, a file logger is created in addition to the console
@@ -131,15 +141,19 @@ class SmartLogger(logging.getLoggerClass()):
         self.name = name
     
     def get_name(self):
+        """Return the logger's name."""
         return self.name
     
     def get_folder(self):
+        """Return the folder of the log file."""
         return self.log_dir
     
     def get_mode(self):
+        """Return 'smart'."""
         return 'smart'
     
     def get_verbosity(self):
+        """Return whether the standard levels reach the console as well as the file."""
         return self.verbose
 
     def add_file_handler(self):
@@ -166,41 +180,51 @@ class SmartLogger(logging.getLoggerClass()):
         self.addHandler(self.file_handler)
 
     def get_log_dir(self):
+        """Return the folder of the log file."""
         return self.log_dir
     
     def get_log_file(self):
+        """Return the path of the log file: <folder>/<name>.log."""
         return "{}/{}.log".format(self.log_dir, self.name)
 
     def has_console_handler(self):
+        """Return whether the logger writes to the console."""
         return len([h for h in self.handlers if type(h) == logging.StreamHandler]) > 0
 
     def has_file_handler(self):
+        """Return whether the logger writes to a file."""
         return len([h for h in self.handlers if isinstance(h, logging.FileHandler)]) > 0
 
     def disable_console_output(self):
+        """Stop writing to the console."""
         if not self.has_console_handler():
             return
         self.removeHandler(self.stdout_handler)
 
     def enable_console_output(self):
+        """Write to the console again."""
         if self.has_console_handler():
             return
         self.addHandler(self.stdout_handler)
 
     def disable_file_output(self):
+        """Stop writing to the log file."""
         if not self.has_file_handler():
             return
         self.removeHandler(self.file_handler)
 
     def enable_file_output(self):
+        """Write to the log file again."""
         if self.has_file_handler():
             return
         self.addHandler(self.file_handler)
 
     def set_logger_inline(self):
+        """Make each console message overwrite the last one, as for a progress count."""
         self.stdout_handler.terminator = '\r'
 
     def set_logger_newline(self, console_only: bool = False):
+        """End the overwritten line, and write one message per line again."""
         self.print_it('', console_only=console_only)
         self.stdout_handler.terminator = '\n'
 
@@ -307,12 +331,15 @@ class SmartLogger(logging.getLoggerClass()):
         self.enable_console_output()
 
     def debug(self, msg, *args, **kwargs):
+        """Log at the DEBUG level: to the file, and to the console when verbose."""
         self._custom_log(super().debug, msg, *args, **kwargs)
 
     def info(self, msg, *args, **kwargs):
+        """Log at the INFO level: to the file, and to the console when verbose."""
         self._custom_log(super().info, msg, *args, **kwargs)
 
     def warning(self, msg, *args, **kwargs):
+        """Log at the WARNING level: to the file, and to the console when verbose."""
         self._custom_log(super().warning, msg, *args, **kwargs)
 
     def error(self, msg, *args, **kwargs):
@@ -351,13 +378,16 @@ class SmartLogger(logging.getLoggerClass()):
 MyLogger = Union[SmartLogger, DumbLogger]
 
 class Loggable():
+    """A class that logs through self.logger; without a logger given, it only prints."""
     def __init__(self, logger: MyLogger = None):
+        """Keep the logger, or make one that only prints."""
         if logger is None:
             self.logger = get_logger(name='log', log_folder=DEFAULT_LOG_FOLDER, mode='dumb')
         else:
             self.logger = logger
 
     def reset_logger(self):
+        """Replace the logger with a new one of the same kind, name and folder."""
         if self.logger.get_mode() == 'dumb':
             self.logger = get_logger(name='log', log_folder=DEFAULT_LOG_FOLDER, mode='dumb')
         elif self.logger.get_mode() == 'smart':

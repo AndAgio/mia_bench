@@ -36,6 +36,8 @@ Loss = Union[str, Callable[..., Any], torch.nn.Module]
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class OptimizerConfigs:
+    """The optimizer of a training: its name, learning rate, weight decay and momentum; extra holds the settings of
+    the SAM-like optimizers."""
     name: str = 'sgd'
     lr: float = 0.01
     weight_decay: float = 5e-4
@@ -46,11 +48,14 @@ class OptimizerConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class SchedulerConfigs:
+    """The learning rate schedule of a training: its name, its number of epochs, and its own settings in extra."""
     name: str = 'cosine'
     epochs: int = 100
     extra: Dict[str, Any] = field(default_factory=dict)
     
 def build_scheduler_configs_from_settings(settings: Any, mode: str = 'defender') -> SchedulerConfigs:
+    """Return the learning rate schedule of the defender's or the attacker's trainings, with the settings that its
+    name uses."""
     assert mode in ['defender', 'attacker'], f"Mode '{mode}' not available to build LR scheduler configurations!"
     name = settings.defender_lr_sched if mode == 'defender' else settings.attacker_lr_sched
     total_epochs = settings.defender_epochs if mode == 'defender' else settings.attacker_epochs
@@ -91,6 +96,8 @@ def build_scheduler_configs_from_settings(settings: Any, mode: str = 'defender')
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class TrainConfigs:
+    """How one side trains its models: optimizer, schedule, batch size, loss, device and seed, and the folders of its
+    checkpoints."""
     # Mandatory arguments (accept either dict or OptimizerConfigs/SchedulerConfigs)
     optimizer_config: Union[OptimizerConfigs, Dict[str, Any]]
     scheduler_config: Union[SchedulerConfigs, Dict[str, Any]]
@@ -114,6 +121,7 @@ class TrainConfigs:
     resume_ckpts_folder: Optional[pathlib.Path] = DEFAULT_RESUME_CKPTS_FOLDER
 
     def __post_init__(self):
+        """Turn dicts into the optimizer's and the schedule's configs, and the metrics into a tuple."""
         # normalize nested optimizer/scheduler configs
         if isinstance(self.optimizer_config, dict):
             self.optimizer_config = OptimizerConfigs(**self.optimizer_config)
@@ -149,6 +157,8 @@ class TrainConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class ModelConfigs:
+    """The architecture of one side's models, with the input channels (the features, for a tabular dataset), the
+    number of classes and the image size."""
     # Mandatory arguments
     model_name: str
     im_channels: int
@@ -158,6 +168,7 @@ class ModelConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class LogConfigs:
+    """The name, folder and kind of one side's log: 'smart' writes to a file and the console, 'dumb' only prints."""
     # Mandatory arguments
     name: str
     # Optional arguments with default values
@@ -167,6 +178,8 @@ class LogConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class DatasetConfigs:
+    """The dataset, its folder and properties, the seed of the split, and the shares of the defender and the
+    attacker."""
     # Mandatory arguments
     name: str
     # Optional arguments with default values
@@ -183,6 +196,7 @@ class DatasetConfigs:
     att_split: float = 0.5
 
     def __post_init__(self):
+        """Fill the image size, channels and number of classes that were not given, from the dataset's name."""
         if self.im_size is None:
             self.im_size = get_im_size_from_name(self.name)
         if self.im_channels is None:
@@ -193,12 +207,14 @@ class DatasetConfigs:
             self.info = get_dataset_info_from_name(self.name)
 
 def get_dataset_info_from_name(dataset: str):
+    """Return the input channels, image size and number of classes of a dataset."""
     info = {'im_channels': get_im_channels_from_name(dataset=dataset),
             'im_size': get_im_size_from_name(dataset=dataset),
             'num_classes': get_num_classes_from_name(dataset=dataset),}
     return info
 
 def get_im_size_from_name(dataset: str):
+    """Return a dataset's image size, None for a tabular dataset."""
     if dataset == 'cifar10':
         im_size = (32,32)
     elif dataset == 'cifar100':
@@ -222,6 +238,7 @@ def get_im_size_from_name(dataset: str):
     return im_size
 
 def get_im_channels_from_name(dataset: str):
+    """Return a dataset's image channels, or a tabular dataset's number of features."""
     if dataset == 'cifar10':
         im_channels = 3
     elif dataset == 'cifar100':
@@ -251,6 +268,7 @@ def get_im_channels_from_name(dataset: str):
     return im_channels
 
 def get_num_classes_from_name(dataset: str):
+    """Return a dataset's number of classes."""
     if dataset == 'cifar10':
         num_classes = 10
     elif dataset == 'cifar100':
@@ -284,6 +302,7 @@ def get_num_classes_from_name(dataset: str):
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class AuditingDataConfigs:
+    """The auditing samples: how many, the share of members, and the seed that draws them."""
     # Mandatory arguments
     n_auditing_samples: int
     # Optional arguments with default values
@@ -293,6 +312,7 @@ class AuditingDataConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class ShadowDataConfigs:
+    """The shadow datasets: how many, online or offline, and the seed that draws them."""
     # Mandatory arguments
     n_shadow_datasets: int
     mode: str
@@ -312,6 +332,7 @@ class EvaluationConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class FullDataConfigs:
+    """One side's data: the dataset, the auditing samples and the shadow datasets."""
     base: DatasetConfigs
     auditing: AuditingDataConfigs
     shadow: ShadowDataConfigs
@@ -319,6 +340,7 @@ class FullDataConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class RobustMiaConfigs:
+    """RobustMIA's settings (docs/attacks/robust.md)."""
     strategy: Literal["robust"] = "robust"
     mode: str = 'offline'
     # The paper's a (App. B.2.2), the slope of the offline approximation of the IN models; not a false-positive rate.
@@ -330,12 +352,14 @@ class RobustMiaConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class LiraMiaConfigs:
+    """LiRA's settings (docs/attacks/lira.md): online or offline."""
     strategy: Literal["lira"] = "lira"
     mode: str = 'online'
 
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class QuantileMiaConfigs:
+    """The quantile regression attack's settings (docs/attacks/quantile.md)."""
     strategy: Literal["quantile"] = "quantile"
     mode: str = 'offline'
     n_quantile: int = 100
@@ -349,6 +373,7 @@ class QuantileMiaConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class NeuralMiaConfigs:
+    """The neural attack's settings (docs/attacks/neural.md): its input and its attack model."""
     strategy: Literal["neural"] = "neural"
     mode: str = 'offline'
     neural_input_mode: str = 'logit'
@@ -358,6 +383,7 @@ class NeuralMiaConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class AttackRMiaConfigs:
+    """Attack-R's settings (docs/attacks/attack_r_p.md)."""
     strategy: Literal["attack_r"] = "attack_r"
     mode: str = 'offline'
     r_alpha: float = 0.05
@@ -366,6 +392,7 @@ class AttackRMiaConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class AttackPMiaConfigs:
+    """Attack-P's settings (docs/attacks/attack_r_p.md)."""
     strategy: Literal["attack_p"] = "attack_p"
     mode: str = 'offline'
     p_alpha: float = 0.05
@@ -374,11 +401,13 @@ class AttackPMiaConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class QebaConfigs:
+    """How the QEBA searches of the boundary attacks reduce the space they search in."""
     reduction_mode: str = 'spatial'  # only for qeba variants
     reduction_factor: int = QEBA_REDUCTION_FACTOR  # only for qeba variants
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class BoundaryMiaConfigs:
+    """The search of the boundary attacks: the queries per sample, the search method and the norm of the distance."""
     n_queries: int = 1000
     mode: str = 'hsj' # hsj, hopskipjump, hopskip, hop, qeba, qeba-spatial, qeba-dct, qeba-pca (SBA), qeba-custom
     norm: Literal["l2", "linf"] = "l2"
@@ -386,12 +415,14 @@ class BoundaryMiaConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class SupervisedBoundaryAttackConfig:
+    """The supervised boundary attack's settings (docs/attacks/sba.md)."""
     strategy: Literal["sba"] = "sba"
     mode: str = 'offline'
     boundary: BoundaryMiaConfigs = field(default_factory=BoundaryMiaConfigs)
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class UnsupervisedBoundaryAttackConfig:
+    """The unsupervised boundary attack's settings (docs/attacks/uba.md)."""
     strategy: Literal["uba"] = "uba"
     mode: str = 'offline'
     boundary: BoundaryMiaConfigs = field(default_factory=BoundaryMiaConfigs)
@@ -400,6 +431,7 @@ class UnsupervisedBoundaryAttackConfig:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class NoiseRobustnessAttackConfig:
+    """The noise robustness attack's settings (docs/attacks/noise_robustness.md)."""
     strategy: Literal["noise_robustness"] = "noise_robustness"
     mode: str = 'offline'
     n_queries: int = 5000
@@ -409,6 +441,7 @@ class NoiseRobustnessAttackConfig:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class TransferAttackConfig:
+    """The transfer attack's settings (docs/attacks/transfer.md)."""
     strategy: Literal["transfer"] = "transfer"
     mode: str = 'offline'
     feature_mode: str = 'loss' # options: loss, max_confidence, entropy
@@ -437,6 +470,7 @@ class OsloAttackConfig:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class DHAttackConfig:
+    """DHAttack's settings (docs/attacks/dh.md)."""
     strategy: Literal["dh"] = "dh"
     mode: str = 'offline'
     n_models: int = 32 # number of shadow models, all trained on the one shadow dataset (--n_shadows)
@@ -473,6 +507,7 @@ class NoDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class DPDefenseConfigs:
+    """DP-SGD's settings (docs/defenses/dp.md)."""
     strategy: Literal["dp"] = "dp"
     noise_multiplier: float = 1.0
     max_grad_norm: float = 1.0
@@ -484,6 +519,7 @@ class DPDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class MemGuardDefenseConfigs:
+    """MemGuard's settings (docs/defenses/memguard.md)."""
     strategy: Literal["mem_guard"] = "mem_guard"
     budget: float = 0.1
     shadow_attacker_model_layers: list[int] = field(default_factory=lambda: [256, 128, 64])
@@ -493,6 +529,7 @@ class MemGuardDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class RelaxLossDefenseConfigs:
+    """RelaxLoss's settings (docs/defenses/relax_loss.md)."""
     strategy: Literal["relax_loss"] = "relax_loss"
     # The official CIFAR-10 values. generate_configs_from_settings sets the dataset's (RELAXLOSS_CODE_PARAMETERS).
     relax_alpha: float = 1.0
@@ -501,6 +538,7 @@ class RelaxLossDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class AdvRegDefenseConfigs:
+    """Adversarial regularization's settings (docs/defenses/adv_reg.md)."""
     strategy: Literal["adv_reg"] = "adv_reg"
     # Hidden sizes of a plain MLP attacker. None selects the paper's attack model (Fig. 3).
     shadow_attacker_model_layers: Optional[list[int]] = None
@@ -512,11 +550,13 @@ class AdvRegDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class MixupDefenseConfigs:
+    """Mixup's settings (docs/defenses/mixup.md)."""
     strategy: Literal["mixup"] = "mixup"
     alpha: float = 1.0
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class HampDefenseConfigs:
+    """HAMP's settings (docs/defenses/hamp.md)."""
     strategy: Literal["hamp"] = "hamp"
     mode: str = 'full'  # options: 'train_only', 'test_only', 'full'
     # The paper's CIFAR-10 values. generate_configs_from_settings sets the dataset's (HAMP_PAPER_PARAMETERS).
@@ -524,6 +564,7 @@ class HampDefenseConfigs:
     alpha: float = 0.001
 
     def __post_init__(self):
+        """Reject a gamma outside [0, 1] and a negative alpha."""
         # The paper takes gamma in [0, 1] (Eq. 4): above 1 no soft label reaches the entropy threshold. A negative alpha
         # would reward confident predictions.
         if not 0 <= self.gamma <= 1:
@@ -533,17 +574,20 @@ class HampDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class SelenaDefenseConfigs:
+    """SELENA's settings (docs/defenses/selena.md)."""
     strategy: Literal["selena"] = "selena"
     K: int = 25
     L: int = 10
 
     def __post_init__(self):
+        """Reject an L outside 1 <= L < K."""
         # Every sample needs at least one teacher that never saw it (L >= 1) and one model trained on it (L < K).
         if not 1 <= self.L < self.K:
             raise ValueError(f"Selena requires 1 <= L < K, got K={self.K} and L={self.L}")
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class MistDefenseConfigs:
+    """MIST's settings (docs/defenses/mist.md)."""
     strategy: Literal["mist"] = "mist"
     # The paper's CIFAR-10 values (Table 7 and Section 4.1.2). generate_configs_from_settings sets the dataset's
     # (MIST_PAPER_PARAMETERS).
@@ -555,12 +599,14 @@ class MistDefenseConfigs:
     alpha_mixup: float = 0.0
 
     def __post_init__(self):
+        """Reject fewer than two sub-models."""
         # The alignment phase compares each sub-model with the average of the others, so there must be another one.
         if self.num_submodels < 2:
             raise ValueError(f"Mist requires num_submodels >= 2, got num_submodels={self.num_submodels}")
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class WeightedSmoothingDefenseConfigs:
+    """Weighted smoothing's settings (docs/defenses/weighted_smoothing.md)."""
     strategy: Literal["weighted_smoothing"] = "weighted_smoothing"
     sigma_noise: float = 0.1
     # The paper's value on image datasets. generate_configs_from_settings sets the dataset's
@@ -569,6 +615,7 @@ class WeightedSmoothingDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class PurifierDefenseConfigs:
+    """Purifier's settings (docs/defenses/purifier.md)."""
     strategy: Literal["purifier"] = "purifier"
     # The paper's CIFAR-10 values. generate_configs_from_settings sets the dataset's (PURIFIER_PAPER_REFORMER).
     reformer_latent_dim: int = 2
@@ -583,6 +630,7 @@ class PurifierDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class MmdDefenseConfigs:
+    """MMD's settings (docs/defenses/mmd.md)."""
     strategy: Literal["mmd"] = "mmd"
     # The paper's CIFAR-10 value. generate_configs_from_settings sets the dataset's (MMD_PAPER_LAMBDAS).
     lmbd: float = 0.5
@@ -591,6 +639,7 @@ class MmdDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class LdlDefenseConfigs:
+    """LDL's settings (docs/defenses/ldl.md)."""
     strategy: Literal["ldl"] = "ldl"
     # The values for Gaussian noise. generate_configs_from_settings sets the dataset's (LDL_CODE_N_QUERIES,
     # LDL_PAPER_FLIP_PROBS).
@@ -601,6 +650,7 @@ class LdlDefenseConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class DataAugmentationDefenseConfigs:
+    """Data augmentation's settings (docs/defenses/data_augmentation.md)."""
     strategy: Literal["data_augmentation"] = "data_augmentation"
     horizontal_flip: float = 0.5
     rotation: float = 10
@@ -626,6 +676,7 @@ DefenseConfigs = Annotated[
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class DefenderConfigs:
+    """Everything the defender needs: its run key, log, data, model, training and defense, and its folder."""
     hash: str
     log: LogConfigs
     dataset: FullDataConfigs
@@ -638,6 +689,8 @@ class DefenderConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class AttackerConfigs:
+    """Everything the attacker needs: its run key, log and data, the architecture and training of its models, the
+    attack, the decision rules, and its folder."""
     hash: str
     log: LogConfigs
     dataset: FullDataConfigs
@@ -652,6 +705,7 @@ class AttackerConfigs:
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class ExperimentConfigs:
+    """An experiment's configs: the defender's and the attacker's, and the experiment's run key."""
     hash: str
     defender: DefenderConfigs
     attacker: AttackerConfigs
