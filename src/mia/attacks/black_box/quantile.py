@@ -54,7 +54,7 @@ class QuantileMIA(BaseMIA):
                                                     cache_folder=self.attacker_folder)
         self.logger.print_it('Quantile MIA attacker: definition of quantile model...')
         self.model_configs.num_classes = 2 if self.attack_configs.use_gaussian else self.quantile.shape[1]
-        self.shadow_manager.build_shadow_models(n_models=1,
+        self.shadow_manager.build_shadow_models(seed=self.seed, n_models=1,
                                                 model_configs=self.model_configs)
 
     def optimize(self, train_config: TrainConfigs):

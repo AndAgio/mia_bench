@@ -8,6 +8,7 @@ from src.data.helpers import ConstantLabelDataset
 from src.utils.configs import DefenderConfigs, MemGuardDefenseConfigs
 from src.utils.variables import MEMGUARD_PAPER_SETTINGS
 from src.mia.defenses.base import BaseDefender, DefendedModel
+from src.utils.seeding import seed_for
 
 
 BATCH_SIZE = 64
@@ -55,6 +56,9 @@ class MemGuardDefender(BaseDefender):
         """Train the defense classifier on the sorted confidences of training members and validation non-members."""
         if isinstance(device, str):
             device = self.get_device(dev_str=device)
+        # Seeded here: the classifier then starts from the same weights, and draws the same samples and batches,
+        # whether the target was trained in this run or reused.
+        seed_for(self.dataset_configs.seed, 'MemGuard classifier')
         shadow_attacker_model = AttackNet(
             in_dim=self.model_configs.num_classes,
             hidden=self.mem_guard_configs.shadow_attacker_model_layers

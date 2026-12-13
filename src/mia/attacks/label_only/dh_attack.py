@@ -56,7 +56,7 @@ class DHAttack(BaseMIA):
         self.logger.print_it('DHAttack: definition of shadow models...')
         self.shadow_manager.add_dataset_replicas(index=0,
                                                 n_replicas=self.attack_configs.n_models)
-        self.shadow_manager.build_shadow_models(n_models=self.attack_configs.n_models,
+        self.shadow_manager.build_shadow_models(seed=self.seed, n_models=self.attack_configs.n_models,
                                                 model_configs=self.model_configs)
 
     @property

@@ -7,7 +7,6 @@ import logging
 import shutil
 import time
 from typing import Tuple, Union, Callable, Any, Optional
-import random
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
@@ -26,6 +25,7 @@ from src.trainer.metrics import get_performance_metric_func
 from src.utils.log import Loggable, MyLogger
 from src.utils import locks
 from src.utils.devices import resolve_device
+from src.utils.seeding import seed_everything
 
 
 # The log of a training, in its checkpoint folder: every line its runs wrote while training it, so that it stays with
@@ -101,18 +101,7 @@ class TrainManager(Loggable):
 
     def _setup_seed(self, seed: int = 12345):
         """Seed Python, NumPy and PyTorch (CPU, CUDA and MPS), and make cuDNN deterministic."""
-        # Set random seed for initialization
-        random.seed(seed)
-        np.random.seed(seed)
-        torch.manual_seed(seed)
-        # For CUDA:
-        torch.cuda.manual_seed_all(seed)
-        # For MPS (Apple Silicon):
-        if hasattr(torch, "mps") and torch.backends.mps.is_available():
-            torch.mps.manual_seed(seed)
-        # cuDNN flags (safe even if CUDA is not available):
-        torch.backends.cudnn.benchmark = False
-        torch.backends.cudnn.deterministic = True
+        seed_everything(seed)
         self.seed = seed
 
     def setup_model_from_configs(self, model_configs: ModelConfigs):

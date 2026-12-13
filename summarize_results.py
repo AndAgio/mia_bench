@@ -76,29 +76,101 @@ def uncertainty(values: list[float], bounds: tuple[float | None, float | None] =
             'ci95_low': low, 'ci95_high': high}
 
 
-def aggregate_rows(rows: list[dict]) -> list[dict]:
+# The fields that name a group of results, in the order of its label.
+LABEL_FIELDS = (
+    'dataset_name', 'attacker_mode', 'attack_version', 'attacker_model_name', 'defender_mode', 'defense_version',
+    'defender_model_name', 'shared_code_version', 'synthetic_seed',
+)
+
+
+def label_of(group: dict) -> str:
+    """Return a group's label, e.g. 'purchase: lira v1 (tabular_mlp) vs vanilla v1 (tabular_mlp), shared code v1,
+    decision_rule=calibrated'."""
+    label = (f"{group.get('dataset_name')}: {group.get('attacker_mode')} v{group.get('attack_version')} "
+             f"({group.get('attacker_model_name')}) vs {group.get('defender_mode')} v{group.get('defense_version')} "
+             f"({group.get('defender_model_name')}), shared code v{group.get('shared_code_version')}")
+    if group.get('synthetic_seed') is not None:
+        label += f", synthetic seed {group['synthetic_seed']}"
+    params = {key: value for key, value in group.items() if key not in LABEL_FIELDS and key != 'comparison_key'}
+    return label + ''.join(f', {key}={value}' for key, value in sorted(params.items()))
+
+
+def flatten(settings: dict, prefix: str = '') -> dict:
+    """Return nested settings as one dict by dotted path, e.g. {'defender.train.lr': 0.1}."""
+    flat = {}
+    for key, value in settings.items():
+        path = f'{prefix}.{key}' if prefix else key
+        if isinstance(value, dict) and value:
+            flat.update(flatten(value, path))
+        else:
+            flat[path] = value
+    return flat
+
+
+def mark_differences(groups: list[dict]) -> None:
+    """Give each group whose label another group shares the settings in which they differ, as 'differs_in'."""
+    by_label = {}
+    for group in groups:
+        if group['settings'] is not None:
+            by_label.setdefault(label_of(group['group']), []).append(group)
+    for same in by_label.values():
+        if len(same) < 2:
+            continue
+        flats = [flatten(group['settings']) for group in same]
+        paths = sorted(set().union(*flats))
+        differing = [path for path in paths
+                     if len({json.dumps(flat.get(path, '(absent)'), sort_keys=True, default=str)
+                             for flat in flats}) > 1]
+        for group, flat in zip(same, flats):
+            group['differs_in'] = {path: flat.get(path, '(absent)') for path in differing}
+
+
+def older_group(row: dict) -> dict:
+    """Return the settings that grouped a result before results recorded their comparison settings."""
     identity_fields = (
         'attacker_mode', 'defender_mode', 'defender_model_name', 'dataset_name',
         'defender_split', 'attacker_split', 'audit_in_percentage',
         'configured_audit_samples', 'configured_shadow_datasets', 'configured_calibration_samples', 'calibration_fpr',
     )
+    params = {field: row.get(field) for field in identity_fields if row.get(field) is not None}
+    for field in ('attacker_configuration', 'defense_configuration',
+                  'defender_training_configuration', 'attacker_training_configuration'):
+        if row.get(field) is not None:
+            params[field] = row[field]
+    params.update(row.get('__params__', {}))
+    return params
+
+
+def aggregate_rows(rows: list[dict]) -> list[dict]:
+    """Group the results that differ only in their seed, and give each group's metrics with their uncertainty.
+
+    A result groups by its comparison key and its decision rule. A result of an older run, without a comparison key,
+    groups by the settings it recorded, as before.
+    """
     groups = {}
     for row in rows:
-        params = {field: row.get(field) for field in identity_fields if row.get(field) is not None}
-        for field in ('attacker_configuration', 'defense_configuration',
-                      'defender_training_configuration', 'attacker_training_configuration'):
-            if row.get(field) is not None:
-                params[field] = row[field]
-        params.update(row.get('__params__', {}))
-        key = json.dumps(params, sort_keys=True, default=str)
-        groups.setdefault(key, {'params': params, 'rows': []})['rows'].append(row)
+        if row.get('comparison_key') is not None:
+            group = {field: row[field] for field in LABEL_FIELDS if row.get(field) is not None}
+            group.update(row.get('__params__', {}))
+            group['comparison_key'] = row['comparison_key']
+            settings = row.get('comparison_settings')
+        else:
+            group, settings = older_group(row), None
+        key = json.dumps([settings is None, group], sort_keys=True, default=str)
+        groups.setdefault(key, {'group': group, 'settings': settings, 'rows': []})['rows'].append(row)
+    grouped_list = [groups[key] for key in sorted(groups)]
+    mark_differences(grouped_list)
 
     aggregated = []
-    for key, grouped in sorted(groups.items()):
+    for grouped in grouped_list:
         group = grouped['rows']
-        output = {'group': grouped['params'], 'num_runs': len(group),
+        output = {'group': grouped['group'], 'num_runs': len(group),
                   'seeds': sorted({row.get('seed') for row in group if row.get('seed') is not None}),
                   'metrics': {}}
+        if 'differs_in' in grouped:
+            output['differs_in'] = grouped['differs_in']
+        if grouped['settings'] is not None:
+            output['settings'] = grouped['settings']
         for metric in AGGREGATE_METRICS:
             values = [float(row[metric]) for row in group
                       if row.get(metric) is not None and isinstance(row.get(metric), (int, float))]
@@ -117,6 +189,16 @@ def aggregate_rows(rows: list[dict]) -> list[dict]:
     return aggregated
 
 
+def group_heading(row: dict) -> list[str]:
+    """Return the lines that name an aggregated group: its label, runs and seeds, then the settings in which it
+    differs from groups of the same label."""
+    name = label_of(row['group']) if 'settings' in row else row['group']
+    lines = [f"{name} ({row['num_runs']} runs; seeds={row['seeds']})"]
+    if 'differs_in' in row:
+        lines.append('  differs in: ' + '; '.join(f'{path}={value}' for path, value in row['differs_in'].items()))
+    return lines
+
+
 def save_aggregates(rows: list[dict], output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     with (output_dir / 'aggregate_summary.json').open('w', encoding='utf-8') as handle:
@@ -125,6 +207,8 @@ def save_aggregates(rows: list[dict], output_dir: Path) -> None:
     for row in rows:
         flat = {**row['group'], 'num_runs': row['num_runs'],
                 'seeds': ','.join(str(seed) for seed in row['seeds'])}
+        if 'differs_in' in row:
+            flat['differs_in'] = '; '.join(f'{path}={value}' for path, value in row['differs_in'].items())
         for metric, stats in row['metrics'].items():
             for statistic, result in stats.items():
                 flat[f'{metric}_{statistic}'] = result
@@ -158,8 +242,13 @@ def main() -> None:
         rows = aggregate_rows(load_recursive(args.path))
         output_dir = args.output_dir or (args.path if args.path.is_dir() else args.path.parent)
         save_aggregates(rows, output_dir)
+        older = sum(row['num_runs'] for row in rows if 'settings' not in row)
+        if older:
+            print(f'{older} results come from runs that did not record their comparison settings: they are grouped '
+                  f'by the settings they recorded, as before.')
         for row in rows:
-            print(f"{row['group']} ({row['num_runs']} runs; seeds={row['seeds']})")
+            for line in group_heading(row):
+                print(line)
             for metric, stats in row['metrics'].items():
                 print(f"  {metric}: {stats['mean']:.4f} ± {stats['std']:.4f} "
                       f"(95% CI {stats['ci95_low']:.4f}–{stats['ci95_high']:.4f})")

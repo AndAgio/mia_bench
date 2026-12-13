@@ -8,7 +8,9 @@ from pathlib import PosixPath
 import torch
 from torch.utils.data import DataLoader
 from src.utils.settings import gather_settings, setup_configs_and_folder_from_settings
-from src.utils.configs import get_hash_from_settings, generate_configs_from_settings
+from src.utils.configs import (get_hash_from_settings, generate_configs_from_settings, run_key_settings, run_key,
+                               comparison_settings)
+from src.utils.variables import SHARED_CODE_VERSION
 # from mia.defenses.vanilla import Victim
 from src.mia.defenses import get_defender_class
 from src.mia.attacks import get_attacker_class
@@ -172,6 +174,8 @@ def main(attack_only: bool = False):
 
 def run_experiment(settings, experiment_configs, exp_out_folder):
     """Train or reuse the defender, defend it, attack it, and write the results to the experiment's folder."""
+    # What a result must share with another for summarize_results.py --aggregate to average them: all but the seed.
+    comparison = comparison_settings(run_key_settings(settings, experiment_configs)['experiment'])
     defender_class = get_defender_class(settings.defender_mode)
     defender = defender_class(defender_configs=experiment_configs.defender)
     attacker_class = get_attacker_class(settings.attacker_mode)
@@ -262,6 +266,13 @@ def run_experiment(settings, experiment_configs, exp_out_folder):
         attacker_mode=settings.attacker_mode,
         defender_mode=settings.defender_mode,
         defender_model_name=experiment_configs.defender.model.model_name,
+        attacker_model_name=experiment_configs.attacker.model.model_name,
+        defense_version=defender_class.version,
+        attack_version=attacker_class.version,
+        shared_code_version=SHARED_CODE_VERSION,
+        synthetic_seed=comparison['defender']['data'].get('synthetic', {}).get('seed'),
+        comparison_key=run_key(comparison),
+        comparison_settings=comparison,
         attacker_configuration=asdict(experiment_configs.attacker.attack),
         defense_configuration=asdict(experiment_configs.defender.defense),
         privacy_epsilon=privacy_budget.get('epsilon'),

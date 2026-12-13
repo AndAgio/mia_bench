@@ -10,6 +10,7 @@ from src.mia.attacks.base_mia import BaseMIA, MembershipScores
 from src.mia.helpers.shadow_manager import ShadowManager
 from src.utils import convert_to_hms
 from src.utils.configs import AttackerConfigs, TrainConfigs
+from src.utils.seeding import seed_for
 
 
 PROCESSING_BATCH_SIZE = 256
@@ -55,7 +56,7 @@ class NeuralMIA(BaseMIA):
                                                     shadow_configs=self.shadow_configs,
                                                     cache_folder=self.attacker_folder)
         self.logger.print_it('Neural MIA attacker: definition of shadow models...')
-        self.shadow_manager.build_shadow_models(n_models=self.shadow_configs.n_shadow_datasets,
+        self.shadow_manager.build_shadow_models(seed=self.seed, n_models=self.shadow_configs.n_shadow_datasets,
                                                 model_configs=self.model_configs)
 
     def optimize(self, train_config: TrainConfigs):
@@ -103,7 +104,11 @@ class NeuralMIA(BaseMIA):
                                      f"them apart.")
             train_loader = DataLoader(IndexedDataset(TensorDataset(features, targets)),
                                       batch_size=PROCESSING_BATCH_SIZE, shuffle=True)
-            self.attacker_models[label] = self.train_attacker_model(model=self.build_attacker_model(features.shape[1]),
+            # Seeded here: the attack model then starts from the same weights, and sees its batches in the same
+            # order, whether the shadow models were trained in this run or reused.
+            seed_for(self.seed, f'attack model of class {label}')
+            attack_model = self.build_attacker_model(features.shape[1])
+            self.attacker_models[label] = self.train_attacker_model(model=attack_model,
                                                                     train_loader=train_loader,
                                                                     device=train_config.device,
                                                                     pos_weight=pos_weight)

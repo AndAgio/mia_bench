@@ -49,7 +49,7 @@ class Yoqo(BaseMIA):
                                                     shadow_configs=self.shadow_configs,
                                                     cache_folder=self.attacker_folder)
         self.logger.print_it('YOQO attacker: definition of shadow models...')
-        self.shadow_manager.build_shadow_models(n_models=self.shadow_configs.n_shadow_datasets,
+        self.shadow_manager.build_shadow_models(seed=self.seed, n_models=self.shadow_configs.n_shadow_datasets,
                                                 model_configs=self.model_configs)
 
     def optimize(self, train_config: TrainConfigs):

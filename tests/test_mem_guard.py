@@ -122,6 +122,7 @@ class MemGuardTests(unittest.TestCase):
         defender = object.__new__(MemGuardDefender)
         defender.logger = Mock()
         defender.model_configs = SimpleNamespace(num_classes=2)
+        defender.dataset_configs = SimpleNamespace(seed=0)
         defender.mem_guard_configs = SimpleNamespace(shadow_attacker_model_layers=[],
             shadow_attacker_model_lr=0.01, shadow_attacker_model_epochs=1)
         defender.dataset = Mock()

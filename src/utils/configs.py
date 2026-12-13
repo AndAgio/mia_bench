@@ -1,3 +1,4 @@
+import copy
 import pathlib
 import hashlib
 import json
@@ -848,6 +849,20 @@ def run_key_settings(settings: Any, configs: 'ExperimentConfigs') -> Dict[str, D
 def run_key(key_settings: Dict[str, Any]) -> str:
     """Return a run key: the MD5 hash of the key settings, as JSON with sorted keys."""
     return hashlib.md5(json.dumps(key_settings, sort_keys=True).encode()).hexdigest()
+
+
+def comparison_settings(experiment_key_settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the experiment's key settings without the run's seed (--seed, in each side's data and training).
+
+    Two results whose comparison settings match come from runs that differ only in their seed:
+    summarize_results.py --aggregate averages them. A synthetic dataset's seed (--synthetic_seed) stays: it changes
+    the dataset.
+    """
+    settings = copy.deepcopy(experiment_key_settings)
+    for side in ('defender', 'attacker'):
+        del settings[side]['data']['seed']
+        del settings[side]['train']['seed']
+    return settings
 
 
 def get_hash_from_settings(settings: Any, mode: str = 'attacker') -> str:

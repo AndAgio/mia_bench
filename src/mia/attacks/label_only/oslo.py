@@ -113,8 +113,8 @@ class OsloMIA(BaseMIA):
                                                     shadow_configs=self.shadow_configs,
                                                     cache_folder=self.attacker_folder)
         self.shadow_manager.add_dataset_replicas(index=0, n_replicas=len(architectures))
-        self.shadow_manager.build_shadow_models(n_models=len(architectures), model_configs=self.model_configs,
-                                                architectures=architectures)
+        self.shadow_manager.build_shadow_models(seed=self.seed, n_models=len(architectures),
+                                                model_configs=self.model_configs, architectures=architectures)
         self.source_ensemble, self.validation_ensemble = None, None
         self.calibrated_tau, self.calibration_rates = None, None
 

@@ -43,7 +43,7 @@ class TransferMIA(BaseMIA):
                                                     shadow_configs=self.shadow_configs,
                                                     cache_folder=self.attacker_folder)
         self.logger.print_it('Transfer MIA attacker: definition of transfer model...')
-        self.shadow_manager.build_shadow_models(n_models=1,
+        self.shadow_manager.build_shadow_models(seed=self.seed, n_models=1,
                                                 model_configs=self.model_configs)
 
     def optimize(self, train_config: TrainConfigs):

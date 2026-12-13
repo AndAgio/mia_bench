@@ -52,7 +52,7 @@ class SupervisedBoundaryMIA(BaseMIA):
                                                     shadow_configs=self.shadow_configs,
                                                     cache_folder=self.attacker_folder)
         self.logger.print_it('Supervised Boundary MIA attacker: definition of boundary model...')
-        self.shadow_manager.build_shadow_models(n_models=1,
+        self.shadow_manager.build_shadow_models(seed=self.seed, n_models=1,
                                                 model_configs=self.model_configs)
         # QEBA-PCA's basis comes from the shadow model's gradients, once it is trained (optimize).
         self.qeba_basis = None

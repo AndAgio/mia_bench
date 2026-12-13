@@ -50,6 +50,7 @@ def neural_attack(mode):
     attack = object.__new__(NeuralMIA)
     attack.logger = _SilentLogger()
     attack.reset_logger = lambda: None
+    attack.seed = 0
     attack.attacker_models = {}
     attack.shadow_manager = ShadowManager(shadow_data=shadow_data, logger=_SilentLogger())
     attack.shadow_manager.shadow_models = shadow_models

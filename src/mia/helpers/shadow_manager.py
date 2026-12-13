@@ -12,6 +12,7 @@ from src.mia.helpers.auditing_data_manager import AuditingDatasetManager
 from src.mia.helpers.calibration_data_manager import CalibrationDatasetManager
 from src.utils.configs import ShadowDataConfigs, TrainConfigs, ModelConfigs
 from src.utils.log import Loggable, MyLogger, get_logger, logging_crashes
+from src.utils.seeding import seed_for
 
 
 def release_accelerator_memory():
@@ -67,10 +68,14 @@ class ShadowManager(Loggable):
                                                 calibration_dataset=calibration_dataset,
                                                 logger=self.logger)
 
-    def build_shadow_models(self, n_models: int, model_configs: ModelConfigs, architectures: List[str] = None):
-        """Build one shadow model per shadow dataset: of the given architectures, or all of the attacker's."""
+    def build_shadow_models(self, seed: int, n_models: int, model_configs: ModelConfigs,
+                            architectures: List[str] = None):
+        """Build one shadow model per shadow dataset: of the given architectures, or all of the attacker's. The
+        attack's seed sets their initial weights."""
         if self.shadow_data is not None:
             assert n_models == self.shadow_data.get_num_dataset(), f"Number of shadow models you're trying to build does not match the number of shadow datasets already sampled!"
+        # Seeded here: each trainer seeds only when its training starts, after the models are built.
+        seed_for(seed, 'shadow models')
         self.shadow_models = ShadowModelsManager(n_models=n_models,
                                                 model_configs=model_configs,
                                                 architectures=architectures,

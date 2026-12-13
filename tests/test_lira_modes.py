@@ -27,6 +27,7 @@ def build(mode, n_shadows, shadow_mode=None):
         for name in ('attacker_data_distribution', 'audit_manager', 'calibration_manager', 'attacker_hash',
                      'attacker_folder', 'model_configs'):
             setattr(attack, name, None)
+        attack.seed = 0
     with patch.object(BaseMIA, '__init__', fake_init), patch('src.mia.attacks.black_box.lira.ShadowManager'):
         return LiRA(defender_model=None, attacker_configs=None)
 

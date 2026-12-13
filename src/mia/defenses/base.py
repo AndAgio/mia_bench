@@ -8,6 +8,7 @@ from src.models import get_model
 from src.trainer.train_manager import TrainManager
 from src.utils.configs import TrainConfigs, DefenderConfigs
 from src.utils.log import Loggable, get_logger_from_configs
+from src.utils.seeding import seed_for
 
 
 # Name of vanilla's trained model, which the defenses that act only at inference train too, and share.
@@ -57,6 +58,8 @@ class BaseDefender(Loggable):
                                 seed=self.dataset_configs.seed,
                                 logger=self.logger,
                                 generation_seed=self.dataset_configs.generation_seed)
+        # Seeded here: the trainer seeds only when the training starts, after the model is built.
+        seed_for(defender_configs.train.seed, 'target model')
         self.untrained_model = get_model(model_name=self.model_configs.model_name,
                             im_channels=self.model_configs.im_channels,
                             num_classes=self.model_configs.num_classes,
