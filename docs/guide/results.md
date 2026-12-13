@@ -84,11 +84,25 @@ data split, the samples and the trainings), then aggregate the results below a f
 python summarize_results.py outs/experiments --aggregate
 ```
 
-`--aggregate` finds every `results.json` below the folder, groups the results whose settings differ only in their
-seed, and writes `aggregate_summary.json` and `aggregate_summary.csv` to the folder (or to `--output-dir`). For each
-group it gives the number of runs, their seeds, and for each of {{aggregated_metrics}} the mean, the sample standard
-deviation and a two-sided 95% Student-t confidence interval, cut to [0, 1] for rates and accuracies. A group of one
-run has a standard deviation of 0.
+`--aggregate` finds every `results.json` below the folder and groups the results that differ only in their seed. Each
+result records the settings of its experiment's run key without the seed, `comparison_settings`, and their hash,
+`comparison_key`: results with the same key, decision rule and attack parameter (OSLO reports one result for each
+of its thresholds) form a group, so that runs that differ in anything else, such as a learning rate or the version of
+a method, are never averaged together. It writes
+`aggregate_summary.json` and `aggregate_summary.csv` to the folder (or to `--output-dir`). For each group it gives the
+number of runs, their seeds, and for each of {{aggregated_metrics}} the mean, the sample standard deviation and a
+two-sided 95% Student-t confidence interval, cut to [0, 1] for rates and accuracies. A group of one run has a
+standard deviation of 0.
+
+A group is named by its dataset; its attack and its defense, each with the version of its code and the model it
+uses; the version of the shared code; and its decision rule. Two groups with the same name also list the settings in
+which they differ, here the target's learning rate:
+
+```{include} ../_generated/aggregate_example.md
+```
+
+Results of older runs, which did not record their comparison settings, are grouped by the settings they recorded,
+and the summary says how many there are.
 
 ## Logs
 

@@ -681,6 +681,14 @@ RESULT_METRICS = {
         'attacker_mode': 'The attack (`--attacker_mode`).',
         'defender_mode': 'The defense (`--defender_mode`).',
         'defender_model_name': 'The target\'s architecture.',
+        'attacker_model_name': 'The architecture of the attacker\'s models (`--attacker_model`).',
+        'defense_version': 'The version of the defense\'s code (see [Reusing trained models](reuse.md)).',
+        'attack_version': 'The version of the attack\'s code.',
+        'shared_code_version': 'The version of the code that every run shares.',
+        'synthetic_seed': 'The seed that generated a synthetic dataset (`--synthetic_seed`); unset for the others.',
+        'comparison_key': ('A hash of `comparison_settings`: results with the same key differ only in their seed, and '
+                           '`summarize_results.py --aggregate` averages them.'),
+        'comparison_settings': 'The settings in the experiment\'s run key, without the seed.',
         'attacker_configuration': 'The attack\'s settings, with the paper values that unset options take.',
         'defense_configuration': 'The defense\'s settings, the same way.',
         'defender_training_configuration': 'The target\'s training settings, without the seed, device and folders.',
@@ -738,6 +746,37 @@ def metrics_tables() -> str:
 
 write_generated('result_metrics.md', metrics_tables())
 summarize_module = 'summarize_results.py'
+
+
+def class_constant(path, class_name, name):
+    """Return a constant assigned in a class's body, read from its source; None if the class does not set it."""
+    tree = ast.parse((REPO / path).read_text())
+    body = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name).body
+    return next((ast.literal_eval(node.value) for node in body if isinstance(node, ast.Assign)
+                 and any(getattr(target, 'id', None) == name for target in node.targets)), None)
+
+
+def aggregate_example() -> str:
+    """Return what summarize_results.py --aggregate prints to name two groups of LiRA against vanilla that differ in
+    the target's learning rate, three seeds each, as a text block."""
+    from summarize_results import aggregate_rows, group_heading
+    attack_version = class_constant('src/mia/attacks/black_box/lira.py', 'LiRA', 'version')
+    defense_version = class_constant('src/mia/defenses/vanilla.py', 'VanillaDefender', 'version')
+    fields = {'dataset_name': 'purchase', 'attacker_mode': 'lira', 'defender_mode': 'vanilla',
+              'attacker_model_name': 'tabular_mlp', 'defender_model_name': 'tabular_mlp',
+              'attack_version': attack_version or class_constant('src/mia/attacks/base_mia.py', 'BaseMIA', 'version'),
+              'defense_version': (defense_version
+                                  or class_constant('src/mia/defenses/base.py', 'BaseDefender', 'version')),
+              'shared_code_version': module_constant('src/utils/variables.py', 'SHARED_CODE_VERSION'),
+              '__params__': {'decision_rule': cli_default('decision_rule')[0]}}
+    rows = [{**fields, 'seed': seed, 'comparison_key': f'key of lr {lr}',
+             'comparison_settings': {'defender': {'train': {'optimizer_config': {'lr': lr}}}}}
+            for lr in (0.1, 0.01) for seed in (0, 1, 2)]
+    lines = [line for group in aggregate_rows(rows) for line in group_heading(group)]
+    return '\n'.join(['```text', *lines, '```', ''])
+
+
+write_generated('aggregate_example.md', aggregate_example())
 myst_substitutions.update({
     'aggregated_metrics': ', '.join(f'`{name}`' for name in module_constant(summarize_module, 'AGGREGATE_METRICS')),
     'id_choices': ', '.join(f'`{name}`' for name in dict_keys(summarize_module, 'ID_FIELDS')),
