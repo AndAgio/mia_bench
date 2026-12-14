@@ -49,7 +49,8 @@ takes. Memory of one step with CIFAR-10 images, in MB per sample, measured on MP
 | `mobile_large` | 125 | 127 | 72 |
 
 The default batch of 256 thus needs about 11 GB on ResNet-18. If it does not fit, lower `--defender_batch_size`,
-which is the expected size of the Poisson batches.
+which is the expected size of the Poisson batches. A Poisson batch can draw no sample at all: the step still adds the
+noise and counts in the privacy budget, as DP-SGD requires, but adds nothing to the epoch's loss and accuracy.
 
 As an example of the budget, with 18,000 training samples, batches of 256 and 100 epochs, σ = 1 spends ε ≈ 7.7 at
 δ = 10⁻⁵, σ ≈ 1.5 reaches ε = 4, and σ ≈ 4.6 reaches ε = 1.

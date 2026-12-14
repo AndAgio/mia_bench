@@ -1,5 +1,41 @@
 # Contributing
 
+## Running the tests
+
+Run the tests from the repository root. The unit tests take a minute or two on a CPU:
+
+```bash
+python -m unittest discover -s tests -t .
+```
+
+They include the version check, which asks for a decision when a method's code changes (see
+[The version check](guide/reuse.md#the-version-check)).
+
+`tests/smoke_test_all.py` runs every attack and every defense on a few hundred samples of CIFAR-10 with ResNet-18,
+for a few epochs, and goes on after a failure. It checks that each run finishes with well-formed outputs, not that an
+attack is strong or a defense good. It needs a GPU, or patience:
+
+```bash
+python tests/smoke_test_all.py --device 0
+```
+
+- `--preset` sets the size of the cases: `smoke`, the default, runs one small case per attack and defense; `edge`
+  runs five cases per method, at the edges of its options; `quick` trains for one epoch; `medium` runs larger cases,
+  for ten epochs.
+- `--only attack:lira defense:dp` runs some methods only; `--list-components` lists their names.
+- `--dry-run` prints the cases and their commands without running them.
+- Options after `--` go to every case, e.g. `-- --defender_epochs 2`. `--grid` runs one case for each combination of
+  option values, e.g. `--grid defender_optimizer=sgd,sam defender_relax_loss_flatten='*'`, where `'*'` takes every
+  choice of the option; `--list-options relax_loss` lists the options whose name contains `relax_loss`.
+
+The attacks share one vanilla target, trained once; each case's models are deleted after it, unless `--keep-work`.
+The cases' logs and `report.json` go to a new folder in `--output-dir`, `smoke_test_results/` by default. The script
+exits with 1 if a case failed, and with 130 when interrupted, after writing the report of the cases run so far.
+
+A few test files also run as scripts, on real data: `tests/test_transfer_mia.py` (`--direction-only` for its quick
+check), `tests/test_oslo_mia.py --smoke` and `tests/test_robust_mia.py`. `tests/test_relax_loss.py` compares
+RelaxLoss with the paper on synthetic data, with each optimizer.
+
 ## Adding an option
 
 An option goes from the command line to a method in three steps:

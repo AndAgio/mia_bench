@@ -7,8 +7,10 @@ largest other logit. A sample whose score exceeds its predicted quantile at leve
 of the non-members are. The authors' code is [here](https://github.com/amazon-science/quantile-mia).
 
 The regression model has one of two heads. The Gaussian head, the default and the paper's choice on CIFAR, predicts a
-mean μ and a scale σ for each sample and ranks samples by (s − μ)/σ. The pinball head predicts one threshold for each
-level of a grid and ranks samples by how far their score exceeds the threshold at level 1 − α.
+mean μ and a scale σ for each sample and ranks samples by z = (s − μ)/σ. It records sign(z)·log(1 + |z|) as the
+score, which keeps the order of z and does not overflow; the ROC thresholds are on that scale. The pinball head
+predicts one threshold for each level of a grid and ranks samples by how far their score exceeds the threshold at
+level 1 − α.
 
 ## Usage
 
