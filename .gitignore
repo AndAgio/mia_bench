@@ -24,10 +24,10 @@ exes/
 *.txt
 !/requirements.txt
 !venv_files/requirements.txt
-!apptainers/*/requirements.txt
-apptainers/*/*.log
-apptainers/*/*.out
-apptainers/*/*.err
+
+# Apptainer images built from Apptainer.def, and local cluster files: job scripts and their settings
+*.sif
+cluster/
 
 tests/test_logging.py
 tests/test_shadow_perf.py
@@ -255,3 +255,6 @@ docs/reference/api/*/
 
 
 README.md
+
+# Internal notes, not for the public repository
+internal/

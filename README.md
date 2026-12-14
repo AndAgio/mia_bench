@@ -36,20 +36,12 @@ We test with Python 3.13. Runs use the first CUDA GPU by default (`--device 1` f
 on a Mac without CUDA, and the CPU otherwise (`--device cpu`). On a Mac, `export PYTORCH_ENABLE_MPS_FALLBACK=1` lets
 the few operations that Apple's GPU lacks run on the CPU.
 
-On a cluster with Apptainer and an image that has PyTorch, create the environment once inside the image, reusing its
-packages, then run everything with that environment:
+On a cluster with Apptainer, build an image with the dependencies once, from `Apptainer.def`, then run inside it, for
+example in a Slurm job; `--nv` gives the run the GPU:
 
 ```bash
-apptainer exec --nv <image>.sif python -m venv --system-site-packages .venv
-apptainer exec --nv <image>.sif .venv/bin/python -m pip install -r requirements.txt
-apptainer exec --nv <image>.sif .venv/bin/python run.py ...
-```
-
-With Slurm, `slurm/run_mia.slurm` submits one run, with the options of `run.py` after it, and `apptainers/` has
-definitions of images with the dependencies; each file says how to use it:
-
-```bash
-sbatch --account=<account> --partition=<partition> slurm/run_mia.slurm --dataset cifar10 --attacker_mode lira
+apptainer build mia_bench.sif Apptainer.def
+apptainer exec --nv mia_bench.sif python run.py ...
 ```
 
 ## A first experiment
@@ -110,8 +102,7 @@ src/mia/helpers/      the auditing, calibration and shadow samples, the shadow m
 src/optimizers/       sharpness-aware optimizers and learning rate schedules
 src/trainer/          training, checkpoints and reuse
 src/utils/            command-line options, configs, run keys and logs
-slurm/                Slurm jobs: one run, the downloads, and a generator of jobs for a grid of runs
-apptainers/           Apptainer images with the dependencies
+Apptainer.def         an Apptainer image with the dependencies
 docs/                 documentation
 tests/                unit tests and the smoke tests
 ```

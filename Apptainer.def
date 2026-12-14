@@ -1,0 +1,25 @@
+Bootstrap: docker
+From: python:3.13-slim
+
+# An image with the dependencies of mia_bench: Python 3.13, requirements.txt, and PyTorch with CUDA. Build it from the
+# repository's root, then run inside it, with --nv to use the GPU:
+#
+#   apptainer build mia_bench.sif Apptainer.def
+#   apptainer exec --nv mia_bench.sif python run.py --dataset cifar10 --attacker_mode lira
+
+%files
+    requirements.txt /opt/mia_bench/requirements.txt
+
+%post
+    # wget downloads ImageNet's archives.
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates
+    apt-get clean
+    rm -rf /var/lib/apt/lists/*
+    # PyTorch built for CUDA 12.6 runs with NVIDIA drivers from version 525, while PyPI's own build needs a recent
+    # driver for CUDA 13. With such a driver, this line can go.
+    pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu126
+    pip install --no-cache-dir -r /opt/mia_bench/requirements.txt
+
+%environment
+    export PYTHONUNBUFFERED=1
