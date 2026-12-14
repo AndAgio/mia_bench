@@ -9,7 +9,7 @@ The training and test sets of each dataset are merged, and the benchmark splits 
 the attacker (see [How an experiment runs](experiment.md)). Image inputs are normalized with their dataset's
 per-channel mean and standard deviation, after GTSRB's images are resized to 32×32 and ImageNet's are resized to 256
 and cropped to their central 224×224. Tabular features are used as they are, and the tabular datasets take the tabular
-MLP: `--defender_model tabular_mlp --attacker_model tabular_mlp`.
+MLP, their default model (see [Models](models.md)).
 
 Where they come from:
 

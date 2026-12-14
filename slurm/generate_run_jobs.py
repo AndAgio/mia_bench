@@ -1,3 +1,24 @@
+"""Write one Slurm job file per run of a grid into exes/, to train targets (MODE 'train_defender') or run attacks
+(MODE 'run_attack'). Set MODE and the grid below, then submit the files from exes/ with sbatch.
+
+The cluster's settings come from the `cluster` section of secrets.yml, at the repository's root (git-ignored):
+
+    cluster:
+      account: <account>
+      partition: <partition>
+      qos: <quality of service>
+      timeout: 2-00:00:00
+      nodes: 1
+      tasks_per_node: 1
+      cpus_per_task: 2
+      mem: 50GB
+      gpu_type: none              # or a GPU type of the cluster, e.g. a100
+      gpu_num: 1
+      container_path: apptainers/torch/torch_container.sif  # optional: without it, jobs run python directly
+      binds: [/project/data]      # optional: folders to make visible in the container
+      setup: [module load cuda]   # optional: shell lines that run before the job's command
+      mail_type: END              # optional: when Slurm sends an email
+"""
 import os
 import pathlib
 import shutil
@@ -11,6 +32,8 @@ from src.utils.yaml import load_secrets_yaml
 
 
 def define_slurm_file_preamble(job_name, secrets):
+    """Return the start of a job file: its #SBATCH lines, from the cluster's settings, and its setup lines."""
+    cluster = secrets['cluster']
     text = "#!/bin/sh\n"
     text += f"\n#SBATCH --job-name {job_name}"
     text += f"\n#SBATCH --account={secrets['cluster']['account']}"
@@ -23,18 +46,26 @@ def define_slurm_file_preamble(job_name, secrets):
     text += f"\n#SBATCH --mem={secrets['cluster']['mem']}"
     text += f"\n#SBATCH --output={job_name}.out"
     text += f"\n#SBATCH --error={job_name}.out"
-    if secrets['cluster']['university'] == 'delft':
-        text += f"\n#SBATCH --mail-type=END"
-        gpu_type = ":" + secrets['cluster']['gpu_type'] if secrets['cluster']['gpu_type'] != 'none' else ''
-        text += f"\n#SBATCH --gres=gpu{gpu_type}:{secrets['cluster']['gpu_num']}"
-    elif secrets['cluster']['university'] == 'purdue':
-        text += f"\n#SBATCH --gpus-per-node={secrets['cluster']['gpu_num']}"
+    if cluster.get('mail_type'):
+        text += f"\n#SBATCH --mail-type={cluster['mail_type']}"
+    gpu_type = ":" + cluster['gpu_type'] if cluster['gpu_type'] != 'none' else ''
+    text += f"\n#SBATCH --gres=gpu{gpu_type}:{cluster['gpu_num']}"
     text += "\n\ncd .."
-    if secrets['cluster']['university'] == 'delft':
-        text += f"\nexport APPTAINER_IMAGE={secrets['cluster']['container_path']}"
-        text += f"\n\nmodule use /opt/insy/modulefiles"
-        text += f"\nmodule load cuda/12.4"
+    if cluster.get('container_path'):
+        text += f"\nexport APPTAINER_IMAGE={cluster['container_path']}"
+    for line in cluster.get('setup') or []:
+        text += f"\n{line}"
     return text
+
+
+def command_prefix(secrets):
+    """Return what runs a job's python command: srun in the container, with the GPU and the bound folders, or
+    nothing without a container."""
+    cluster = secrets['cluster']
+    if not cluster.get('container_path'):
+        return ''
+    binds = ''.join(f'-B {folder}:{folder} ' for folder in cluster.get('binds') or [])
+    return f'srun apptainer exec --nv -B $HOME:$HOME {binds}$APPTAINER_IMAGE '
 
 
 
@@ -249,7 +280,6 @@ SGD_HYPERPARAMS = {
 
 # Fixed variables
 N_SHADOWS = 50
-SAMPLES_SHADOW = 10000
 SAMPLES_AUDIT = 5000
 
 # Defining folder where to store job files
@@ -272,7 +302,7 @@ if MODE == 'train_defender':
             cfg = cfg.get(defender_model, cfg["default"])
 
             # Define python script to launch
-            text += f"\n\n{'srun apptainer exec --nv -B $HOME:$HOME -B /tudelft.net/:/tudelft.net/ $APPTAINER_IMAGE ' if secrets['cluster']['university'] == 'delft' else ''}"\
+            text += f"\n\n{command_prefix(secrets)}"\
                     f"python train_defender.py --dataset={dataset} --defender_model={defender_model} "\
                     f"--defender_epochs={cfg['training']['epochs']} --defender_batch_size={cfg['training']['batch_size']} "\
                     f"--defender_optimizer={cfg['optimizer']['name']} --defender_lr={cfg['optimizer']['lr']} --defender_weight_decay={cfg['optimizer']['weight_decay']} --defender_momentum={cfg['optimizer']['momentum']} {'--defender_nesterov' if cfg['optimizer']['nesterov'] else ''} "\
@@ -308,7 +338,7 @@ elif MODE == 'run_attack':
                 cfg = cfg.get(defender_model, cfg["default"])
 
                 # Define python script to launch
-                text += f"\n\n{'srun apptainer exec -B $HOME:$HOME -B /tudelft.net/:/tudelft.net/ $APPTAINER_IMAGE ' if secrets['cluster']['university'] == 'delft' else ''}"\
+                text += f"\n\n{command_prefix(secrets)}"\
                         f"python run.py --dataset={dataset} --defender_model={defender_model} "\
                         f"--defender_epochs={cfg['training']['epochs']} --defender_batch_size={cfg['training']['batch_size']} "\
                         f"--defender_optimizer={cfg['optimizer']['name']} --defender_lr={cfg['optimizer']['lr']} --defender_weight_decay={cfg['optimizer']['weight_decay']} --defender_momentum={cfg['optimizer']['momentum']} {'--defender_nesterov' if cfg['optimizer']['nesterov'] else ''} "\
@@ -337,10 +367,8 @@ elif MODE == 'run_attack':
                                 text += f"{val} "
                 text += f"--attacker_mode={attack} "\
                         f"--n_shadows={1 if 'pmia' in attack or 'quantile' in attack else N_SHADOWS} "\
-                        f"--n_samples_per_shadow_dataset={5000  if 'pmia' in attack else SAMPLES_SHADOW} "\
                         f"--n_auditing_samples={SAMPLES_AUDIT} "\
-                        f"--device=0 "\
-                        f"--resume"
+                        f"--device=0"
 
                 # Write file
                 with open(os.path.join(jobs_dir, '{}.slurm'.format(job_name)), 'w') as f:

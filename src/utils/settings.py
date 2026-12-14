@@ -13,6 +13,7 @@ from .variables import (OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITEC
                         OSLO_GA_STEPS)
 from .variables import SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO
 from .variables import DECISION_RULES, DEFAULT_DATASETS_FOLDER, DEFAULT_OUT_FOLDER
+from .variables import DEFAULT_IMAGE_MODEL, DEFAULT_TABULAR_MODEL, TABULAR_DATASETS
 
 
 # Ends the help of the training options whose default depends on the dataset.
@@ -46,11 +47,29 @@ def sam_setting_help(name: str) -> str:
     return helps[name]
 
 
+# Ends the help of --defender_model and --attacker_model.
+UNSET_MODEL_DEFAULT = (f". Unset: {DEFAULT_TABULAR_MODEL} on the tabular datasets ({', '.join(TABULAR_DATASETS)}), "
+                       f"{DEFAULT_IMAGE_MODEL} on the others")
+
+
+def apply_model_defaults(settings):
+    """Give an unset --defender_model or --attacker_model the default of the dataset's kind: DEFAULT_TABULAR_MODEL on
+    the tabular datasets, DEFAULT_IMAGE_MODEL on the image datasets."""
+    default = DEFAULT_TABULAR_MODEL if settings.dataset in TABULAR_DATASETS else DEFAULT_IMAGE_MODEL
+    for option in ('defender_model', 'attacker_model'):
+        if getattr(settings, option, None) is None:
+            setattr(settings, option, default)
+    return settings
+
+
 class SettingsParser(argparse.ArgumentParser):
-        """The benchmark's argument parser: after parsing, unset training options take their dataset's defaults."""
+        """The benchmark's argument parser: after parsing, unset models and training options take their dataset's
+        defaults."""
         def parse_known_args(self, args=None, namespace=None):
-                """Parse the arguments, then fill the unset training options (see src/utils/training_defaults.py)."""
+                """Parse the arguments, then fill the unset models and training options (see apply_model_defaults
+                and src/utils/training_defaults.py)."""
                 namespace, extras = super().parse_known_args(args, namespace)
+                apply_model_defaults(namespace)
                 apply_training_defaults(namespace)
                 return namespace, extras
 
@@ -121,7 +140,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
         # Model parameters
-        parser.add_argument("--defender_model", default="resnet18",
+        parser.add_argument("--defender_model", default=None,
+                                help="Architecture of the target model" + UNSET_MODEL_DEFAULT,
                                 choices=["resnet18", "resnet34", "resnet50", "resnet101", "resnet152",
                                         'wideresnet_16_8', 'wideresnet_28_2', 'wideresnet_28_10', 'wideresnet_50_2', 'wideresnet_101_2',
                                         "inception_v3",
@@ -513,7 +533,9 @@ def build_parser() -> argparse.ArgumentParser:
                                      f'{YOQO_PAPER_STOP_LOSS["offline"] / YOQO_PAPER_N_PAIRS:g}')
 
         # Attacker training parameters
-        parser.add_argument("--attacker_model", default="resnet18",
+        parser.add_argument("--attacker_model", default=None,
+                                help="Architecture of the models the attacker trains, such as its shadow models"
+                                     + UNSET_MODEL_DEFAULT,
                                 choices=["resnet18", "resnet34", "resnet50", "resnet101", "resnet152",
                                         'wideresnet_16_8', 'wideresnet_28_2', 'wideresnet_28_10', 'wideresnet_50_2', 'wideresnet_101_2',
                                         "inception_v3",

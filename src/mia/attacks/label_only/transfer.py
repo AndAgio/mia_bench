@@ -25,6 +25,8 @@ class TransferMIA(BaseMIA):
     shadow model alone, by its loss at its true label, its confidence or its entropy, so scoring sends no query to the
     target.
     """
+    trains_on_target_answers = True
+
     def __init__(self, 
                 defender_model: torch.nn.Module,
                 attacker_configs: AttackerConfigs):

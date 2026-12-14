@@ -21,12 +21,14 @@ import smoke_test_all as smoke
 def cli_parser():
     # Exercise the actual project's flag definitions without importing its training
     # stack. settings.py's build_parser uses only argparse, pathlib and constants.
-    # Its parser class fills the per-dataset training defaults, from a module without imports.
+    # Its parser class fills the per-dataset models and training defaults, from modules without imports.
     path = smoke.REPO_ROOT / "src/utils/settings.py"
     definitions = [node for node in ast.parse(path.read_text()).body
                    if isinstance(node, (ast.FunctionDef, ast.ClassDef))
-                   and node.name in ("SettingsParser", "build_parser", "count_or_share", "sam_setting_help")
-                   or isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "UNSET_TRAINING_DEFAULT"]
+                   and node.name in ("SettingsParser", "build_parser", "count_or_share", "sam_setting_help",
+                                     "apply_model_defaults")
+                   or isinstance(node, ast.Assign)
+                   and ast.unparse(node.targets[0]) in ("UNSET_TRAINING_DEFAULT", "UNSET_MODEL_DEFAULT")]
     namespace = runpy.run_path(str(smoke.REPO_ROOT / "src/utils/variables.py"))
     namespace.update(runpy.run_path(str(smoke.REPO_ROOT / "src/utils/training_defaults.py")))
     namespace.update(argparse=argparse, pathlib=__import__("pathlib"))

@@ -30,12 +30,17 @@ Experiment hash: 733d8c4b5bb58fb76ead4eb388ac9531
 | Key | Hashes | Shared, for example, by |
 |---|---|---|
 | Defender | The dataset, the seed and the defender's share of the data; the defender's model and training options; the defense and its settings, with the paper values that fill the unset ones | `run.py` with any attack, `train_defender.py` and `attack_defender.py`; vanilla and the defenses that act only at inference (LDL, MemGuard, Purifier, HAMP's `hamp_test`), which train the same model; `hamp_train` and `hamp_full` |
-| Attacker | The dataset, the seed and both shares of the data; the auditing and calibration samples; the number of shadow datasets and their mode (online or offline); the attacker's model and training options; the attack and its settings | Runs of one attack against any defense |
+| Attacker | The dataset, the seed and both shares of the data; the auditing and calibration samples; the number of shadow datasets and their mode (online or offline); the attacker's model and training options; the attack and its settings; for the attacks that train on the target's answers, the settings of the other two keys | Runs of one attack against any defense, except the attacks that train on the target's answers |
 | Experiment | The settings of the other two keys, the defense's settings, the decision rules and `--calibration_fpr` | Nothing: a run with the same key writes its results there again |
 
 The seed enters every key: runs with `--seed 0` and `--seed 1` train and attack separate models. The attacker's key
 leaves out the defense, with two exceptions: the defender's share of the data, which sets the attacker's samples, and,
 for OSLO, the target's architecture, which its surrogates leave out.
+
+Some attacks train their models on the target's answers, its labels or its scores: {{target_answer_attacks}}. Those
+models fit one target and one defense, so the attacker's key of these attacks also holds the settings of the other two
+keys. For example, LiRA against vanilla and against MemGuard shares its shadow models, while Quantile regression trains
+a regression model for each.
 
 No key includes the folders (`--out_folder`, `--datasets_folder`), the device, `--retrain`, or the options of methods
 that the run does not use: a vanilla run with `--defender_dp_noise_multiplier 2` reuses the vanilla model.

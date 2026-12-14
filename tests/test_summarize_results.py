@@ -11,9 +11,9 @@ from src.utils.settings import build_parser
 from summarize_results import aggregate_rows, group_heading, save_aggregates
 
 
-def experiment_settings(*options, dataset='purchase'):
-    """Return the settings of an experiment's run key, for LiRA against vanilla."""
-    settings = build_parser().parse_args(['--dataset', dataset, '--attacker_mode', 'lira', '--defender_mode', 'vanilla',
+def experiment_settings(*options, dataset='purchase', attack='lira'):
+    """Return the settings of an experiment's run key, for an attack, LiRA unless given, against vanilla."""
+    settings = build_parser().parse_args(['--dataset', dataset, '--attacker_mode', attack, '--defender_mode', 'vanilla',
                                           '--defender_model', 'tabular_mlp', '--attacker_model', 'tabular_mlp',
                                           *options])
     return run_key_settings(settings, generate_configs_from_settings(settings))['experiment']
@@ -37,9 +37,13 @@ def older_row(seed, auc=0.6):
 
 class ComparisonSettingsTests(unittest.TestCase):
     def test_runs_that_differ_only_in_their_seed_compare(self):
-        first, second = experiment_settings('--seed', '1'), experiment_settings('--seed', '2')
-        self.assertNotEqual(run_key(first), run_key(second))
-        self.assertEqual(comparison_settings(first), comparison_settings(second))
+        # Quantile's attacker key holds the target's settings, and their seed (run_key_settings).
+        for attack in ('lira', 'quantile'):
+            with self.subTest(attack=attack):
+                first = experiment_settings('--seed', '1', attack=attack)
+                second = experiment_settings('--seed', '2', attack=attack)
+                self.assertNotEqual(run_key(first), run_key(second))
+                self.assertEqual(comparison_settings(first), comparison_settings(second))
 
     def test_any_other_setting_keeps_runs_apart(self):
         self.assertNotEqual(comparison_settings(experiment_settings('--defender_lr', '0.5')),

@@ -1,20 +1,23 @@
 #!/bin/sh
-#SBATCH --job-name="run-mia"
-#SBATCH --account="ewi-insy-cys"
-#SBATCH --partition=insy
-#SBATCH --qos=medium
+# One run of run.py on a GPU, inside an Apptainer image. Submit it from the repository's root, with your cluster's
+# account and partition before the script and the options of run.py after it:
+#
+#   sbatch --account=<account> --partition=<partition> slurm/run_mia.slurm --dataset cifar10 --attacker_mode lira
+#
+# APPTAINER_IMAGE names the image, apptainers/torch/torch_container.sif unless set (see apptainers/). PYTHON names the
+# interpreter in it, python unless set: .venv/bin/python for an environment made as in the README. BIND lists
+# folders to make visible in the image besides your home and the repository, such as a project disk with the
+# datasets, as Apptainer's --bind takes them:
+#
+#   APPTAINER_IMAGE=pytorch.sif PYTHON=.venv/bin/python BIND=/project/data sbatch ... slurm/run_mia.slurm ...
+#SBATCH --job-name=run-mia
 #SBATCH --time=12:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=50GB
-#SBATCH --mail-type=END
-#SBATCH --output=run_mia.out
-#SBATCH --error=run_mia.out
-
 #SBATCH --gres=gpu:1
+#SBATCH --mail-type=END
+#SBATCH --output=slurm-%x-%j.out
 
-# Remaining job commands go below here. For example, to run python code that makes use of GPU resources:
-cd ..
-export APPTAINER_IMAGE="apptainers/torch/torch_container.sif"
-# Run script
-srun apptainer exec -B $HOME:$HOME -B /tudelft.net/:/tudelft.net/ $APPTAINER_IMAGE python run.py --dataset cifar10 --defender_model mobile_small --attacker_model mobile_small --defender_epochs 2 --attacker_epochs 5 --n_samples_per_shadow_dataset 2000 --n_auditing_samples 1000 --n_shadow 10 --device mps --attacker_mode pmia_entropy --defender_mode mmd
+srun apptainer exec --nv ${BIND:+--bind "$BIND"} "${APPTAINER_IMAGE:-apptainers/torch/torch_container.sif}" \
+    "${PYTHON:-python}" run.py "$@"

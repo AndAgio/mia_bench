@@ -1,4 +1,4 @@
-"""The per-dataset training defaults fill only the training options left unset on the command line."""
+"""The per-dataset defaults fill only the models and the training options left unset on the command line."""
 from pathlib import Path
 import sys
 import unittest
@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.utils.settings import build_parser
 from src.utils.training_defaults import IMAGE_TRAINING, TRAINING_DEFAULTS, TRAINING_OPTIONS
+from src.utils.variables import TABULAR_DATASETS
 
 
 def parse(*args):
@@ -42,6 +43,21 @@ class TrainingDefaultsTests(unittest.TestCase):
 
     def test_editing_one_dataset_leaves_the_others_alone(self):
         self.assertIsNot(TRAINING_DEFAULTS['cifar10'], TRAINING_DEFAULTS['cifar100'])
+
+
+class ModelDefaultsTests(unittest.TestCase):
+    def test_unset_models_are_the_tabular_mlp_on_tabular_data_and_resnet18_on_images(self):
+        for dataset in TABULAR_DATASETS + ['cifar10', 'cifar100']:
+            settings = parse('--dataset', dataset)
+            expected = 'tabular_mlp' if dataset in TABULAR_DATASETS else 'resnet18'
+            with self.subTest(dataset=dataset):
+                self.assertEqual((settings.defender_model, settings.attacker_model), (expected, expected))
+        # The image default, resnet18 before, keeps the runs of image datasets on their hashes.
+        self.assertEqual(parse().defender_model, 'resnet18')
+
+    def test_a_given_model_wins_and_each_role_is_filled_on_its_own(self):
+        settings = parse('--dataset', 'cifar10', '--defender_model', 'vgg11')
+        self.assertEqual((settings.defender_model, settings.attacker_model), ('vgg11', 'resnet18'))
 
 
 if __name__ == "__main__":

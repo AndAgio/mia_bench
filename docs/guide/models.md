@@ -1,7 +1,8 @@
 # Models
 
 `--defender_model` sets the architecture of the target model, and `--attacker_model` that of the models the attacker
-trains, such as its shadow models. Both are `resnet18` by default. The image architectures:
+trains, such as its shadow models. Unset, both are {{default_tabular_model}} on the tabular datasets and
+{{default_image_model}} on the image datasets. The image architectures:
 
 ```{include} ../_generated/architectures.md
 ```

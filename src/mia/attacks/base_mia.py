@@ -37,6 +37,9 @@ class BaseMIA(Loggable):
     version = 1
     """Version of the attack's code, part of its run keys. Raise it in the attack's class when a change alters the
     models it trains or the scores it computes, so that no run reuses a model from before the change."""
+    trains_on_target_answers = False
+    """Whether the models the attack trains learn from the target's answers, its labels or its scores. They then fit
+    one target and one defense, so the attacker's run key includes the target's and the defense's settings."""
 
     @staticmethod
     def reads_features(attacker_configs: AttackerConfigs) -> bool:

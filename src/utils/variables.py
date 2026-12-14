@@ -175,6 +175,9 @@ QEBA_REDUCTION_FACTOR = 2
 BINARY_FEATURE_DATASETS = ['purchase', 'texas']
 # Datasets whose samples are feature vectors rather than images: they take the tabular MLP.
 TABULAR_DATASETS = ['purchase', 'texas', 'news', 'synthetic', 'subclass_synthetic']
+# The architecture of the target and of the attacker's models when --defender_model or --attacker_model is unset.
+DEFAULT_TABULAR_MODEL = 'tabular_mlp'
+DEFAULT_IMAGE_MODEL = 'resnet18'
 
 # The synthetic datasets (src/data/synthetic.py and src/data/subclass_synthetic.py), generated rather than downloaded,
 # and their settings. --synthetic_seed picks the seed that generates them: each seed gives a dataset of its own. The

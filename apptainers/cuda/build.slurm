@@ -1,8 +1,9 @@
 #!/bin/sh
+# Builds cuda_container.sif from Apptainer.def. Submit it from this folder, with your cluster's account and partition:
+#
+#   cd apptainers/cuda
+#   sbatch --account=<account> --partition=<partition> build.slurm
 #SBATCH --job-name="build-cuda-apptainer"
-#SBATCH --account="ewi-insy-cys"
-#SBATCH --partition=insy
-#SBATCH --qos=medium
 #SBATCH --time=1:00:00
 #SBATCH --nodes=1
 #SBATCH --tasks-per-node=1

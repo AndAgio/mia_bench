@@ -95,8 +95,7 @@ described above, add `--decision_rule attack` (see [Decision rules](decision_rul
 On tabular data, the target and the shadow models are MLPs:
 
 ```bash
-python run.py --attacker_mode dh --dataset purchase --defender_model tabular_mlp --attacker_model tabular_mlp \
-    --defender_mode none
+python run.py --attacker_mode dh --dataset purchase --defender_mode none
 ```
 
 The attack is {py:class}`~src.mia.attacks.label_only.dh_attack.DHAttack`.

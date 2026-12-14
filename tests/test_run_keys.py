@@ -140,6 +140,21 @@ class AttackerKeyTests(unittest.TestCase):
         self.assertNotEqual(keys('--attacker_mode', 'oslo', '--defender_model', 'vgg11')['attacker'],
                             keys('--attacker_mode', 'oslo')['attacker'])
 
+    def test_attacks_training_on_the_targets_answers_key_the_target_and_the_defense(self):
+        # Quantile's regressor learns the target's scores, DH's and Transfer's shadow models its labels.
+        for attack in ('quantile', 'dh', 'transfer_loss'):
+            base = keys('--attacker_mode', attack)['attacker']
+            for argv in (('--defender_mode', 'dp'), ('--defender_lr', '0.1'), ('--defender_model', 'vgg11'),
+                         # Defenses acting only at inference change the answers, not the trained model.
+                         ('--defender_mode', 'memguard'), ('--defender_mode', 'ldl'),
+                         ('--defender_mode', 'ldl', '--defender_ldl_n_queries', '5')):
+                with self.subTest(attack=attack, argv=argv):
+                    self.assertNotEqual(keys('--attacker_mode', attack, *argv)['attacker'], base)
+            # The options of a defense the run does not use change nothing.
+            with self.subTest(attack=attack, argv='other defense'):
+                self.assertEqual(keys('--attacker_mode', attack, '--defender_dp_noise_multiplier', '3')['attacker'],
+                                 base)
+
     def test_the_options_of_other_attacks_do_not_change_the_key(self):
         lira = keys('--attacker_mode', 'lira')['attacker']
         for argv in (('--attacker_boundary_qeba_reduction_factor', '8'), ('--attacker_yoqo_alpha', '3'),

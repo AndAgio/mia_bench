@@ -34,6 +34,8 @@ class DHAttack(BaseMIA):
     is the CDF of its fixedBD on the target under a Gaussian fitted to its fixedBDs on the shadow models. The score
     is -log(1 - relScore): the same order, without rounding to 1 near the top.
     """
+    trains_on_target_answers = True
+
     def __init__(self,
                 defender_model: torch.nn.Module,
                 attacker_configs: AttackerConfigs):

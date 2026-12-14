@@ -24,6 +24,8 @@ class QuantileMIA(BaseMIA):
     Paper: "Scalable Membership Inference Attacks via Quantile Regression", https://arxiv.org/abs/2307.03694.
     Documentation: docs/attacks/quantile.md.
     """
+    trains_on_target_answers = True
+
     def __init__(self, 
                 defender_model: torch.nn.Module,
                 attacker_configs: AttackerConfigs):

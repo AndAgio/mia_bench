@@ -6,6 +6,7 @@ Build it from the repository root with:
 """
 import ast
 import pathlib
+import re
 import shutil
 import sys
 
@@ -315,6 +316,7 @@ from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTI
                                  NOISE_ROBUSTNESS_TABULAR_SIGMAS, YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS,
                                  YOQO_PAPER_MAX_ITERATIONS, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS,
                                  OSLO_PAPER_VALIDATION_COPIES, OSLO_PAPER_REPLACEMENT,
+                                 DEFAULT_TABULAR_MODEL, DEFAULT_IMAGE_MODEL,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT,
@@ -414,6 +416,9 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'dp_sat_rho': f'{DP_SAT_PAPER_RHO:g}',
                       'synthetic_train_share': f'{SYNTHETIC_TRAIN_SHARE:.0%}',
                       'tabular_mlp_layers': tabular_mlp_layers(),
+                      # Inline code, which a substitution cannot enter.
+                      'default_tabular_model': f'`{DEFAULT_TABULAR_MODEL}`',
+                      'default_image_model': f'`{DEFAULT_IMAGE_MODEL}`',
                       'small_image_size': f"{module_constant('src/models/stems.py', 'SMALL_IMAGE_SIZE')}",
                       'default_dataset': DATASET_NAMES[cli_default('dataset')],
                       # Inline code, which a substitution cannot enter.
@@ -786,6 +791,23 @@ default_non_members = round(cli_default('n_auditing_samples') * (1 - cli_default
 assert 1 / default_non_members > 0.001, 'update the Metrics section of docs/guide/results.md: the FPR step is finer'
 myst_substitutions.update({'default_non_members': f'{default_non_members:,}',
                            'default_fpr_step': f'{1 / default_non_members:.1%}'})
+
+
+def target_answer_attacks() -> str:
+    """Return the attacks whose class sets trains_on_target_answers to True, as links to their pages, which their
+    docstring names ('Documentation: docs/attacks/<page>.md'), with each page's title."""
+    links = []
+    for path in sorted((REPO / 'src/mia/attacks').rglob('*.py')):
+        for node in ast.parse(path.read_text()).body:
+            if isinstance(node, ast.ClassDef) and class_constant(path.relative_to(REPO), node.name,
+                                                                 'trains_on_target_answers'):
+                page = re.search(r'Documentation: docs/(attacks/\w+)\.md', ast.get_docstring(node)).group(1)
+                title = (REPO / 'docs' / f'{page}.md').read_text().splitlines()[0].removeprefix('# ')
+                links.append(f'{{doc}}`{title} </{page}>`')
+    return f"{', '.join(links[:-1])} and {links[-1]}"
+
+
+myst_substitutions['target_answer_attacks'] = target_answer_attacks()
 
 
 # ---- API reference: one page per class, generated into reference/api/<section>/ and not committed ----

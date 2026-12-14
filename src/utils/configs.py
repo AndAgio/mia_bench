@@ -837,6 +837,11 @@ def run_key_settings(settings: Any, configs: 'ExperimentConfigs') -> Dict[str, D
                          'attack': {'attack': attacker.attack.strategy,
                                     'version': attacker_class.version,
                                     'settings': asdict(attacker.attack)}}
+    # Models that learn from the target's answers fit one target and one defense (Quantile, DH, Transfer). A copy:
+    # comparison_settings removes the seeds from each.
+    if attacker_class.trains_on_target_answers:
+        attacker_settings['target'] = {'defender': copy.deepcopy(defender_settings),
+                                       'defense': defender_class.defense_key_settings(defender.defense)}
     # The decision rules act on the attack's scores, so they change only the experiment's results.
     experiment_settings = {'defender': defender_settings,
                            'defense': defender_class.defense_key_settings(defender.defense),
@@ -859,9 +864,13 @@ def comparison_settings(experiment_key_settings: Dict[str, Any]) -> Dict[str, An
     the dataset.
     """
     settings = copy.deepcopy(experiment_key_settings)
-    for side in ('defender', 'attacker'):
-        del settings[side]['data']['seed']
-        del settings[side]['train']['seed']
+    sides = [settings['defender'], settings['attacker']]
+    # The attacks whose models learn from the target's answers key the target with them (run_key_settings).
+    if 'target' in settings['attacker']:
+        sides.append(settings['attacker']['target']['defender'])
+    for side in sides:
+        del side['data']['seed']
+        del side['train']['seed']
     return settings
 
 
