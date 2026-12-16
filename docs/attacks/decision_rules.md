@@ -60,9 +60,9 @@ when an attack without a rule of its own is asked for `attack`. The results also
 
 YOQO's scores of 0 or 1 cannot be cut at any false-positive rate, so the calibrated rule keeps its decisions, records
 `decision_source: "attack"`, and scores no calibration samples. OSLO's scores are 0 or 1 too, but its τ sets how many
-samples it calls members: each rule sets τ in its own way and sends each audited sample one query at it (see
-[OSLO](oslo.md)). Scores with few distinct values, such as noise robustness's counts, also put the calibrated rule's
-actual false-positive rate near the target rather than on it.
+samples it calls members: each rule sets τ in its own way and decides with each audited sample's query at it, while
+its ROC joins the runs at every τ (see [OSLO](oslo.md)). Scores with few distinct values, such as noise robustness's
+counts, also put the calibrated rule's actual false-positive rate near the target rather than on it.
 
 ## What the calibrated rule costs
 

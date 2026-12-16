@@ -13,7 +13,7 @@ attacker who can read them. The run log notes these pairings.
 
 | Defense | `--defender_mode` | Paper |
 |---|---|---|
-| No defense | `none` | |
+| No defense | `none`, also `vanilla` or `no` | |
 | [Differential privacy](dp.md) | `dp` | [paper](https://arxiv.org/abs/1607.00133) |
 | [Mixup](mixup.md) | `mixup` | [paper](https://arxiv.org/abs/1710.09412) |
 | [Data augmentation](data_augmentation.md) | `data_augmentation` | |
@@ -26,7 +26,10 @@ attacker who can read them. The run log notes these pairings.
 | [MemGuard](memguard.md) | `mem_guard` | [paper](https://arxiv.org/abs/1909.10594) |
 | [LDL](ldl.md) | `ldl` | [paper](https://arxiv.org/abs/2212.01688) |
 | [Purifier](purifier.md) | `purifier` | [paper](https://arxiv.org/abs/2212.00612) |
-| [HAMP](hamp.md) | `hamp`, `hamp_train`, `hamp_test` | [paper](https://arxiv.org/abs/2307.01610) |
+| [HAMP](hamp.md) | `hamp` (or `hamp_full`), `hamp_train`, `hamp_test` | [paper](https://arxiv.org/abs/2307.01610) |
+
+Most modes also take other spellings, with hyphens or without underscores, such as `relax-loss` or `relaxloss`;
+[Command-line options](../reference/cli.md) lists them all.
 
 ```{toctree}
 :hidden:

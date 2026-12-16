@@ -199,7 +199,10 @@ def run_experiment(settings, experiment_configs, exp_out_folder):
                             attacker_configs=experiment_configs.attacker)
     attack_optimization_start = time.perf_counter()
     training_before, spent_before = TrainManager.training_seconds, TrainManager.spent_seconds
-    attacker.optimize(train_config=experiment_configs.attacker.train)
+    # The queries an attack sends while it prepares, e.g. Transfer and DH labelling their data with the target, or
+    # Quantile learning from the target's scores. They are sent again in every run, even with reused models.
+    with TargetQueryCounter(defender_model) as setup_query_counter:
+        attacker.optimize(train_config=experiment_configs.attacker.train)
     attack_optimization_seconds = from_scratch_seconds(time.perf_counter() - attack_optimization_start,
                                                        training_before, spent_before)
 
@@ -216,7 +219,8 @@ def run_experiment(settings, experiment_configs, exp_out_folder):
     # The last stage: the decision rules turn the scores into decisions, without querying the target.
     attacker.evaluate()
     attack_evaluation_seconds = time.perf_counter() - attack_evaluation_start
-    target_query_count = query_counter.count
+    # The queries an attack sends only to draw its ROC (OSLO's at the tau no rule decides with) are counted apart.
+    target_query_count = query_counter.count - attacker.curve_queries
 
     best_auc_params, best_auc = attacker.get_best_result('auc', mode='max')
     # TODO: Refactor stats tracking to make it easier to get victim training stats.
@@ -310,6 +314,8 @@ def run_experiment(settings, experiment_configs, exp_out_folder):
         attack_evaluation_seconds=float(attack_evaluation_seconds),
         target_model_queries_total=int(target_query_count),
         target_model_queries_calibration=int(calibration_query_counter.count),
+        target_model_queries_setup=int(setup_query_counter.count),
+        target_model_queries_curve=int(attacker.curve_queries),
         target_model_queries_mean_per_audit_sample=float(target_query_count / n_audit_samples),
         audit_samples_per_evaluation_second=float(n_audit_samples / attack_evaluation_seconds),
         configured_max_queries_per_sample=(int(configured_queries)

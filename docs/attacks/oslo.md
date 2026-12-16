@@ -19,7 +19,8 @@ example: the search stops as soon as each of them has a confidence in the sample
 GA-Attack's. Nor does it say how it combines the validation models. GA-Attack averages their logits, but requiring
 every model to be fooled brings the paper's τ to the paper's false-positive rates (see the test below), and makes more
 validation models need more perturbation, as the paper finds (App. A.3). Images are perturbed as pixels, kept within
-[0, 1], and each model normalizes them.
+[0, 1], and each model normalizes them. Tabular features are perturbed as they are, and kept within [0, 1] only on
+the datasets whose features all lie in it ({{oslo_unit_range_datasets}}).
 
 The mode sets the direction of each step, from the transfer methods the paper tries (Sec. 5.1, Fig. 6), which it finds
 to work about equally well:
@@ -47,7 +48,7 @@ than the target's. On tabular data, every surrogate is a tabular MLP. The surrog
 [Training defaults](../reference/training.md)); the paper trains them for 100 epochs with Adam (App. A.1.2).
 
 τ trades members found for false positives: a lower τ adds more perturbation, so that fewer samples, and fewer
-non-members, keep their label. Each decision rule takes its own τ, and sends each audited sample one query at it:
+non-members, keep their label. Each decision rule takes its own τ, and decides with each audited sample's query at it:
 
 - `--decision_rule attack`: `--attacker_oslo_threshold`, {{oslo_threshold}} as in the paper's main experiments
   (Table 7).
@@ -55,13 +56,14 @@ non-members, keep their label. Each decision rule takes its own τ, and sends ea
   `--calibration_fpr` of the calibration samples members, or the smallest if none does. The paper suggests setting τ
   this way, on a few known non-members (App. A.4.2). Each calibration sample is searched once, and sent once for each
   of the {{oslo_tau_count}} values; these queries are counted apart.
-- `--decision_rule oracle`: the τ of the same list with the largest TPR − FPR on the audited samples, which therefore
-  get one query for each of its values.
+- `--decision_rule oracle`: the τ of the same list with the largest TPR − FPR on the audited samples.
 
-The search does not depend on τ until it stops, so one search per sample serves every rule. Since each rule's scores
-are its decisions, the AUC is the balanced accuracy at its τ, and TPR at a false-positive rate is 0 unless that rule's
-own rate is that low. The paper draws its ROC curves by repeating the attack at many τ (Sec. 4.2.1); to compare with
-its TPR at 1% FPR, run with `--calibration_fpr 0.01`.
+`--attacker_oslo_shots` turns on the paper's multi-shot extension (Sec. 5.4), which sends each sample more than one
+query: the one at τ and those at the next higher values of the list above. A sample is a member only when the target
+keeps its label on all of them. With 3 shots at τ = 0.01, for example, the target gets the queries at 0.05, 0.02 and
+0.01; a τ with fewer values above it in the list takes fewer shots. Each shot adds one query per sample, not another
+search. The calibrated and oracle rules call members the same way when they choose τ. The paper found that more shots
+barely change the result, since the query at the lowest τ decides almost alone (Fig. 7). The default, 1, is OSLO.
 
 In a test in the paper's CIFAR-10 setting, the target was a ResNet18 trained with Adam for 100 epochs on 25,000 images,
 without augmentation (79.5% test accuracy, against the paper's 82.6%). The paper's twelve surrogates trained on the
@@ -76,13 +78,36 @@ the paper (Table 3). A target trained with random crops and flips (89.4% test ac
 called 4.0% of its members and 2.6% of its non-members members. In the library, neither the target nor the surrogates
 train with augmentation, unless the target uses the [data augmentation](../defenses/data_augmentation.md) defense.
 
-The target answers one query per sample and rule. The cost is mostly the surrogates' training: the paper's twelve
-CIFAR-10 surrogates are large, and on a laptop GPU an InceptionV3 took about 4 minutes per epoch of 25,000 CIFAR-10
-images. The search then takes up to `--attacker_oslo_K` times `--attacker_oslo_N` steps per sample, each a pass forward
-and back through the source models and forward through the validation models. Most samples stop early, and the
-search keeps its batch of samples full while any are left, so that the samples that stop late do not hold up the
-others. In the test above, searching 1,000 samples down to τ = 0.01 took about 100 minutes on a laptop GPU; the
-calibrated and oracle rules search down to the smallest τ of their list.
+The target answers one query per sample and τ. The cost is mostly the surrogates' training: the
+paper's twelve CIFAR-10 surrogates are large, and on a laptop GPU an InceptionV3 took about 4 minutes per epoch of
+25,000 CIFAR-10 images. The search then takes up to `--attacker_oslo_K` times `--attacker_oslo_N` steps per sample,
+each a pass forward and back through the source models and forward through the validation models. Most samples stop
+early, and the search keeps its batch of samples full while any are left, so that the samples that stop late do not
+hold up the others. Every run searches down to the smallest τ of the list. In the paper's setting above, searching
+1,000 samples down to τ = 0.01 took about 100 minutes on a laptop GPU, and down to τ = 1e-12, in the test of the ROC
+below, about 4 hours.
+
+## ROC and AUC
+
+OSLO's scores are its decisions, 0 or 1, so a threshold on them gives only one point of an ROC. As the paper draws its
+ROC curves, by repeating the attack at many τ (Sec. 4.2.1), each τ of the list above is a run of OSLO with its own
+decisions, and its false- and true-positive rates are one point. The ROC joins the points with straight lines, from
+(0, 0) to (1, 1): any point on a line between two runs is reached by choosing one of the two at random for each
+sample. A run with a higher false-positive rate and no more members found than another is left out. The AUC, TPR at
+1% FPR and the other curve metrics come from this ROC, and are the same under every rule, so they compare with those
+of attacks with graded scores. The paper reports no AUC; this one is the library's.
+
+The list has {{oslo_tau_count}} values, from {{oslo_tau_min}} to {{oslo_tau_max}}: steps of 1, 2 and 5 in τ near 0
+and in 1 − τ near 1, so that both ends of the curve have points. Where they matter depends on how confident the
+validation models are. In a test on CIFAR-10, with a ResNet18 target and 1,000 members and 1,000 non-members audited,
+τ = 0.9 called 24% of the non-members members and τ = 0.999 52%, while the target labels 74% of them correctly with
+no perturbation at all, about the most any τ can reach: the false-positive rates from 24% to 74%, half of the curve's
+width, lie above τ = 0.9. Validation models that are less sure of their labels, as with many classes, move the curve
+to smaller τ.
+
+The search does not depend on τ until it stops, so one search per sample serves every τ, and each τ costs one query
+per sample. The queries at the τ the rules decide with are counted in `target_model_queries_total`, the others, sent
+only for the ROC, in `target_model_queries_curve`.
 
 ## Usage
 

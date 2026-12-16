@@ -16,6 +16,7 @@ from src.utils.variables import (DEFAULT_MODELS_FOLDER, DEFAULT_RESUME_CKPTS_FOL
                                  DATA_AUGMENTATION_FEATURE_MASK_PROB, DP_PAPER_DELTA, BOUNDARY_N_QUERIES, QEBA_REDUCTION_FACTOR,
                                  BINARY_FEATURE_DATASETS, NOISE_ROBUSTNESS_IMAGE_SIGMAS,
                                  NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES, NOISE_ROBUSTNESS_TABULAR_SIGMAS,
+                                 NOISE_ROBUSTNESS_THRESHOLD_SAMPLES,
                                  YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS, YOQO_PAPER_MAX_ITERATIONS,
                                  OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITECTURES,
                                  OSLO_PAPER_VALIDATION_COPIES, OSLO_FALLBACK_DATASET, OSLO_PAPER_REPLACEMENT,
@@ -438,6 +439,8 @@ class NoiseRobustnessAttackConfig:
     # Gaussian noise, of std sigma, or bit flips, with probability sigma.
     noise: Literal["gaussian", "bit_flip"] = "gaussian"
     sigmas: Union[float, list[float]] = field(default_factory=lambda: list(NOISE_ROBUSTNESS_IMAGE_SIGMAS))
+    # Members and non-members of the shadow model, each, on which the noise level and the threshold are chosen.
+    threshold_samples_per_side: int = Field(default=NOISE_ROBUSTNESS_THRESHOLD_SAMPLES, gt=0)
 
 @dataclass(config=ConfigDict(validate_assignment=True, arbitrary_types_allowed=True))
 class TransferAttackConfig:
@@ -465,6 +468,9 @@ class OsloAttackConfig:
     ga_mode: str = 'difgsm'
     # The validation models' confidence in the true label below which the search stops (tau).
     threshold: float = Field(default=OSLO_PAPER_THRESHOLD, ge=0, le=1)
+    # Queries per sample, the paper's multi-shot extension (Sec. 5.4): those at tau and at the next higher taus of the
+    # list the rules choose among; the sample is a member when the target keeps its label on all. 1 is OSLO.
+    shots: int = Field(default=1, ge=1)
     # The target's architecture, which random surrogate architectures leave out, as the paper's surrogates do.
     target_architecture: Optional[str] = None
 
@@ -1230,8 +1236,9 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
         if noise == "bit_flip" and not all(0 <= sigma <= 1 for sigma in sigmas):
             raise ValueError(f"--attacker_noise_robust_sigmas are flip probabilities on {settings.dataset}, so they "
                              f"must lie in [0, 1], got {sigmas}")
-        attack_configs = NoiseRobustnessAttackConfig(n_queries=settings.attacker_noise_robust_n_queries,
-                                                    noise=noise, sigmas=sigmas)
+        attack_configs = NoiseRobustnessAttackConfig(
+            n_queries=settings.attacker_noise_robust_n_queries, noise=noise, sigmas=sigmas,
+            threshold_samples_per_side=settings.attacker_noise_robust_threshold_samples)
         attacker_shadow_configs.mode = 'offline'
     elif settings.attacker_mode in TRANSFER_MODES:
         feature_mode = settings.attacker_mode.split('_')[-1]
@@ -1255,6 +1262,7 @@ def generate_configs_from_settings(settings: Any) -> ExperimentConfigs:
                                         max_epsilon=settings.attacker_oslo_max_epsilon,
                                         ga_mode=ga_mode,
                                         threshold=settings.attacker_oslo_threshold,
+                                        shots=settings.attacker_oslo_shots,
                                         target_architecture=settings.defender_model)
         attacker_shadow_configs.mode = 'offline'
     elif settings.attacker_mode in DH_MODES:

@@ -30,8 +30,8 @@ The level with the best accuracy is kept. One shadow model is used whatever `--n
 The authors' code uses 2,500 members and 2,500 non-members. Each of them costs `--attacker_noise_robust_n_queries`
 queries for every level, so the attack uses {{nr_threshold_samples}}: for the [supervised boundary attack](sba.md), as
 many chose as good a threshold as 2,500 in a test on CIFAR-10. Here, though, these samples also choose the noise level,
-which sets the scores and so the AUC. If the AUC is lower than you expect, raise `THRESHOLD_SAMPLES_PER_SIDE` in
-`src/mia/attacks/label_only/noise_robustness.py`. When fewer samples lie outside the shadow dataset (the shadow
+which sets the scores and so the AUC. If the AUC is lower than you expect, raise
+`--attacker_noise_robust_threshold_samples`. When fewer samples lie outside the shadow dataset (the shadow
 dataset takes {{shadow_dataset_share}} of the attacker's data), both sides take as many as there are.
 
 The cost is the queries: `--attacker_noise_robust_n_queries` copies of each correctly classified sample, as in the

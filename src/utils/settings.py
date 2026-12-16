@@ -6,7 +6,7 @@ from src.utils.configs import generate_configs_from_settings, run_key_settings
 from src.utils.locks import replace_atomically
 from src.utils.training_defaults import apply_training_defaults
 from .variables import QUANTILE_DEFAULT_VAL_SPLIT, QUANTILE_TAIL_HIGH, QUANTILE_TAIL_LEVELS, QUANTILE_TAIL_LOW
-from .variables import BOUNDARY_N_QUERIES, QEBA_REDUCTION_FACTOR
+from .variables import BOUNDARY_N_QUERIES, QEBA_REDUCTION_FACTOR, NOISE_ROBUSTNESS_THRESHOLD_SAMPLES
 from .variables import YOQO_PAPER_MAX_ITERATIONS, YOQO_PAPER_N_PAIRS, YOQO_PAPER_STOP_LOSS
 from .variables import (OSLO_PAPER_SOURCE_MODELS, OSLO_PAPER_VALIDATION_ARCHITECTURES, OSLO_PAPER_VALIDATION_COPIES,
                         OSLO_PAPER_REPLACEMENT, OSLO_PAPER_MAX_EPSILON, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD,
@@ -124,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      "--calibration_fpr of the calibration samples exceed, the same rule for every "
                                      "attack (YOQO, whose scores are its decisions, keeps them). attack: the "
                                      "attack's own rule, as in its paper, or calibrated for "
-                                     "attacks without one (LiRA, RobustMIA, and DHAttack on tabular data). "
+                                     "attacks without one (LiRA, RMIA, and DHAttack on tabular data). "
                                      "oracle: the threshold maximizing TPR - FPR on the auditing labels, the "
                                      "strongest attacker a defender may face. Several rules give one result each, "
                                      "from the same scores")
@@ -243,7 +243,10 @@ def build_parser() -> argparse.ArgumentParser:
                                         'purifier',
                                         'mmd', 'mmd_mixup', 'mmd-mixup',
                                         'ldl',
-                                        'data_augmentation', 'augmentation', 'data-augmentation', 'aug', 'dataaug', 'data_aug', 'augment'],)
+                                        'data_augmentation', 'augmentation', 'data-augmentation', 'aug', 'dataaug',
+                                        'data_aug', 'augment'],
+                                help='The defense; none, no and vanilla train without one. The other names of '
+                                     'a defense are spellings of the same mode')
         # Differential Privacy parameters for defender model
         # parser.add_argument("--defender_use_dp", action="store_true", default=False,
         #                         help="enable Differential Privacy for defender model training",)
@@ -263,11 +266,12 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--defender_mem_guard_budget', type=float, default=0.1,
                                 help='Budget parameter for MemGuard defense')
         parser.add_argument('--defender_mem_guard_shadow_model_layers', type=int, nargs="+", default=[256, 128, 64],
-                                help='List of hidden layer sizes for the shadow attacker model in MemGuard defense')
+                                help='Hidden layer sizes of the defense classifier, the membership classifier '
+                                     'MemGuard trains')
         parser.add_argument('--defender_mem_guard_shadow_model_epochs', type=int, default=400,
-                                help='Number of epochs to train the shadow attacker model in MemGuard defense')
+                                help='Epochs to train the defense classifier of MemGuard')
         parser.add_argument('--defender_mem_guard_shadow_model_lr', type=float, default=0.001,
-                                help='Learning rate to train the shadow attacker model in MemGuard defense')
+                                help='Learning rate of the defense classifier of MemGuard')
         parser.add_argument('--defender_mem_guard_randomness_quantization', type=float, default=1e-3,
                                 help='Query quantization width in model-input units for MemGuard one-time randomness')
         # Relax Loss parameters for defender model
@@ -363,7 +367,9 @@ def build_parser() -> argparse.ArgumentParser:
 
         # Hardware related settings
         parser.add_argument("--device", default='0',
-                                help="Set to 0 or 1 to enable CUDA training, cpu otherwise")
+                                help="Where to train and query: the index of a CUDA GPU (1 for the second), or cpu. "
+                                     "Without CUDA, a GPU index means Apple Silicon's GPU (MPS) when there is one, "
+                                     "else the CPU")
         
         # Folders parameters
         parser.add_argument('--datasets_folder', type=pathlib.Path, default=DEFAULT_DATASETS_FOLDER,
@@ -400,22 +406,23 @@ def build_parser() -> argparse.ArgumentParser:
                                         'online_yoqo', 'offline_yoqo', 'on_yoqo', 'off_yoqo', 'yoqo',
                                         ])
         parser.add_argument('--n_shadows', type=int, default=32,
-                                help='Number of shadow models of the attacks that train several: LiRA, RobustMIA, '
+                                help='Number of shadow models of the attacks that train several: LiRA, RMIA, '
                                      'Attack-R, the neural attack and YOQO, each on its own shadow dataset, and '
                                      'DHAttack, all on the same one')
-        # RobustMIA parameters
+        # RMIA parameters (RobustMIA)
         parser.add_argument('--attacker_robust_rand_pop_size', type=int, default=1000,
-                                help="Number of population samples z, drawn from the attacker's data, that RobustMIA compares each sample with")
+                                help="Number of population samples z, drawn from the attacker's data, that RMIA "
+                                     "compares each sample with")
         # The former name stays as an alias, so that existing scripts keep working.
         parser.add_argument('--attacker_robust_a', '--attacker_robust_alphas', dest='attacker_robust_a',
                                 nargs="+", type=float, default=None,
-                                help="Offline RobustMIA's a (the paper's App. B.2.2), between 0 and 1: a model trained "
+                                help="Offline RMIA's a (the paper's App. B.2.2), between 0 and 1: a model trained "
                                      "on a sample is approximated as Pr_IN(x) = a Pr_OUT(x) + 1 - a. Several values "
                                      "score once each; online mode does not use it. Unset, the dataset's default "
                                      "(DEFAULT_A in src/mia/attacks/black_box/robust.py); offline runs on a dataset "
                                      "without one need a value. Formerly --attacker_robust_alphas")
         parser.add_argument('--attacker_robust_gamma', type=float, default=2,
-                                help="RobustMIA's gamma: x dominates a population sample z when x's likelihood ratio is "
+                                help="RMIA's gamma: x dominates a population sample z when x's likelihood ratio is "
                                      "more than gamma times z's (the paper uses 2, App. B.4)")
         # Quantile MIA parameters
         parser.add_argument('--attacker_quantile_n', type=int, default=100,
@@ -474,6 +481,12 @@ def build_parser() -> argparse.ArgumentParser:
         # Noise Robustness MIA parameters
         parser.add_argument('--attacker_noise_robust_n_queries', type=int, default=5000,
                                 help='Noisy copies of each sample in the noise robustness attack, each one query')
+        parser.add_argument('--attacker_noise_robust_threshold_samples', type=int,
+                                default=NOISE_ROBUSTNESS_THRESHOLD_SAMPLES,
+                                help='Members and non-members of the shadow model, each, on which the noise '
+                                     'robustness attack chooses its noise level and threshold. More can raise the '
+                                     'AUC; each costs --attacker_noise_robust_n_queries queries to the shadow model '
+                                     'for every noise level')
         parser.add_argument('--attacker_noise_robust_sigmas', type=float, nargs="+", default=None,
                                 help='Noise levels the noise robustness attack tries on its shadow model: standard '
                                      'deviations of Gaussian noise, in pixels for images, or flip probabilities on '
@@ -504,6 +517,11 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--attacker_oslo_threshold', type=float, default=OSLO_PAPER_THRESHOLD,
                                 help="Confidence of the validation models in the sample's label below which the "
                                      'search for its query stops (tau)')
+        parser.add_argument('--attacker_oslo_shots', type=int, default=1,
+                                help="Queries per sample, the paper's multi-shot extension: the query at tau and "
+                                     'those at the next higher taus of the list that the calibrated and oracle rules '
+                                     'choose among. A sample is a member when the target keeps its label on all of '
+                                     'them. 1 is OSLO, one query')
         # DHAttack MIA parameters
         parser.add_argument('--attacker_dh_n_queries', type=int, default=30,
                                 help='Number of steps K from each sample toward the fixed input in DHAttack: the '

@@ -8,7 +8,7 @@ shadow model is then attacked in turn, with the other shadow models as reference
 and data are used: no target model is trained or queried. The a with the best AUC, averaged over the attacked models,
 goes into DEFAULT_A in src/mia/attacks/black_box/robust.py.
 
-Usage: python tests/tune_robust_a.py --dataset svhn --n_shadows 2 --device mps [other run.py options]
+Usage: python tests/tune_robust_a.py --dataset svhn --n_shadows 2 [other run.py options]
 """
 import json
 import sys

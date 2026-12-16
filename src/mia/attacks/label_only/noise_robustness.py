@@ -12,12 +12,6 @@ from src.mia.helpers.shadow_manager import ShadowManager
 from src.utils.configs import AttackerConfigs, TrainConfigs
 from src.utils import convert_to_hms
 
-# Shadow samples of each kind, members and non-members of the shadow model, on which the noise level and the threshold
-# are chosen. The authors' code uses 2,500 of each. For the supervised boundary attack, 500 of each chose as good a
-# threshold in a test on CIFAR-10 (docs/attacks/sba.md); here each sample costs n_queries queries per noise level.
-# Unlike that attack's threshold, these samples also choose the noise level, which sets the scores: if the AUC is lower
-# than expected, try a larger value. With less data outside the shadow dataset, both sides take what it has.
-THRESHOLD_SAMPLES_PER_SIDE = 500
 # Noisy copies sent to the model in one call, fewer for large inputs so that a call holds at most QUERY_BATCH_VALUES
 # input values. Every copy has its own noise, so this sets the speed only.
 QUERY_BATCH_SIZE = 500
@@ -81,7 +75,7 @@ class NoiseRobustnessMIA(BaseMIA):
         shadow_model = self.shadow_manager.shadow_models.get(index=0).to(device)
         # The same samples for every level, so that the levels are compared on them.
         members, non_members, n_per_side = balanced_threshold_samples(
-            self.shadow_manager, THRESHOLD_SAMPLES_PER_SIDE, self.seed)
+            self.shadow_manager, self.attack_configs.threshold_samples_per_side, self.seed)
         self.logger.print_it(f"Noise Robustness MIA attacker: trying {kind} {sigmas} on {n_per_side} members and "
                              f"{n_per_side} non-members of the shadow model...")
         mia_labels = np.r_[np.ones(len(members)), np.zeros(len(non_members))]

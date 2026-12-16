@@ -26,7 +26,9 @@ AGGREGATE_METRICS = (
     'model_train_accuracy', 'model_test_accuracy', 'accuracy_generalization_gap',
     'model_train_loss', 'model_test_loss', 'loss_generalization_gap',
     'attack_optimization_seconds', 'attack_evaluation_seconds',
-    'target_model_queries_total', 'target_model_queries_calibration', 'target_model_queries_mean_per_audit_sample',
+    'target_model_queries_total', 'target_model_queries_calibration', 'target_model_queries_setup',
+    'target_model_queries_curve',
+    'target_model_queries_mean_per_audit_sample',
     'audit_samples_per_evaluation_second',
     'recovered_members_per_1000_target_queries',
 )
@@ -274,7 +276,7 @@ def main() -> None:
               f"{value(row, 'accuracy_generalization_gap')}")
         print(f"  attack optimize/evaluate seconds: {value(row, 'attack_optimization_seconds')}/"
               f"{value(row, 'attack_evaluation_seconds')} | target queries: "
-              f"{value(row, 'target_model_queries_total')}")
+              f"{value(row, 'target_model_queries_total')} (setup: {value(row, 'target_model_queries_setup')})")
         if args.ids:
             field = ID_FIELDS[args.ids]
             print(f'  {field}: {row.get(field, [])}')

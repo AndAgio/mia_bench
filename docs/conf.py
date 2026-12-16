@@ -313,6 +313,7 @@ def dict_keys(path, name):
 from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTION_OF_VAL_SPLIT,  # noqa: E402
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_SHADOW_DATASETS, BOUNDARY_N_QUERIES,
                                  NOISE_ROBUSTNESS_IMAGE_SIGMAS, NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES,
+                                 NOISE_ROBUSTNESS_THRESHOLD_SAMPLES, UNIT_RANGE_TABULAR_DATASETS,
                                  NOISE_ROBUSTNESS_TABULAR_SIGMAS, YOQO_PAPER_STOP_LOSS, YOQO_PAPER_N_PAIRS,
                                  YOQO_PAPER_MAX_ITERATIONS, OSLO_PAPER_STAGES, OSLO_PAPER_THRESHOLD, OSLO_GA_STEPS,
                                  OSLO_PAPER_VALIDATION_COPIES, OSLO_PAPER_REPLACEMENT,
@@ -332,7 +333,6 @@ def module_constant(path, name):
 
 SBA_THRESHOLD_SAMPLES = module_constant('src/mia/attacks/label_only/supervised_boundary.py',
                                         'THRESHOLD_SAMPLES_PER_SIDE')
-NR_THRESHOLD_SAMPLES = module_constant('src/mia/attacks/label_only/noise_robustness.py', 'THRESHOLD_SAMPLES_PER_SIDE')
 SBA_QEBA_PCA_GRADIENTS = module_constant('src/mia/attacks/label_only/supervised_boundary.py', 'QEBA_PCA_GRADIENTS')
 DH_SYNTHETIC_SAMPLES = module_constant('src/mia/attacks/label_only/dh_attack.py', 'N_SYNTHETIC_SAMPLES')
 DH_SYNTHETIC_PERCENTILE = module_constant('src/mia/attacks/label_only/dh_attack.py', 'SYNTHETIC_PERCENTILE')
@@ -371,7 +371,7 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'uba_calibration_samples': f"{cli_default('attacker_boundary_calibration_samples'):,}",
                       'uba_quantile': f"{cli_default('attacker_boundary_quantile'):g}",
                       'sba_threshold_samples': f"{SBA_THRESHOLD_SAMPLES:,}",
-                      'nr_threshold_samples': f"{NR_THRESHOLD_SAMPLES:,}",
+                      'nr_threshold_samples': f"{NOISE_ROBUSTNESS_THRESHOLD_SAMPLES:,}",
                       'nr_image_sigmas': listed(NOISE_ROBUSTNESS_IMAGE_SIGMAS),
                       'nr_flipped_features': listed(NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES, last='or'),
                       'nr_tabular_sigmas': listed(NOISE_ROBUSTNESS_TABULAR_SIGMAS),
@@ -393,12 +393,15 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'oslo_stages': f'{OSLO_PAPER_STAGES}',
                       'oslo_steps': f'{OSLO_GA_STEPS}',
                       'oslo_threshold': f'{OSLO_PAPER_THRESHOLD:g}',
+                      'oslo_unit_range_datasets': ', '.join(f'`{name}`' for name in UNIT_RANGE_TABULAR_DATASETS),
                       'oslo_copies_cifar10': f"{OSLO_PAPER_VALIDATION_COPIES['cifar10']}",
                       'oslo_copies_cifar100': f"{OSLO_PAPER_VALIDATION_COPIES['cifar100']}",
                       'oslo_copies_svhn': f"{OSLO_PAPER_VALIDATION_COPIES['svhn']}",
                       'oslo_replacement': OSLO_PAPER_REPLACEMENT,
                       'oslo_tau_grid': listed(OSLO_TAU_GRID),
                       'oslo_tau_count': f'{len(OSLO_TAU_GRID)}',
+                      'oslo_tau_max': f'{max(OSLO_TAU_GRID):g}',
+                      'oslo_tau_min': f'{min(OSLO_TAU_GRID):g}',
                       'oslo_diversity_prob': f'{OSLO_DIVERSITY_PROB:g}',
                       'oslo_diversity_scale': f'{OSLO_DIVERSITY_SCALE:.0%}',
                       'oslo_kernel_size': f'{OSLO_KERNEL_SIZE}',
@@ -601,7 +604,7 @@ RESULT_METRICS = {
         'membership_advantage': 'Highest TPR - FPR over all thresholds of the ROC curve.',
         'tpr': 'The ROC curve: its true-positive rates.',
         'fpr': 'Its false-positive rates.',
-        'roc': 'Its score thresholds.',
+        'roc': 'Its score thresholds; for OSLO, the τ of each point, null at (0, 0) and (1, 1).',
     },
     'The decisions': {
         'attack_accuracy': 'Share of the auditing samples whose membership the decisions get right.',
@@ -669,16 +672,22 @@ RESULT_METRICS = {
         'attack_optimization_seconds': ('Time the attack takes to prepare, e.g. to train its shadow models, counted '
                                         'the same way.'),
         'attack_evaluation_seconds': 'Time to score the calibration and auditing samples and make the decisions.',
-        'target_model_queries_total': 'Samples sent to the target while scoring the auditing samples.',
+        'target_model_queries_total': 'Samples sent to the target while scoring the auditing samples, to decide.',
         'target_model_queries_calibration': 'Samples sent to it while scoring the calibration samples.',
-        'target_model_queries_mean_per_audit_sample': 'The first, per auditing sample.',
+        'target_model_queries_setup': ('Samples sent to it while the attack prepares, e.g. to label its data '
+                                       '(Transfer, DH) or to learn from its scores (Quantile); sent again '
+                                       'in every run.'),
+        'target_model_queries_curve': ('Samples sent to it while scoring the auditing samples only to draw the ROC: '
+                                       'OSLO\'s queries at the τ its decision rules do not use; 0 for the other '
+                                       'attacks.'),
+        'target_model_queries_mean_per_audit_sample': '`target_model_queries_total` per auditing sample.',
         'audit_samples_per_evaluation_second': 'Auditing samples per second of `attack_evaluation_seconds`.',
         'configured_max_queries_per_sample': ('The attack\'s query budget per sample, for the attacks that have '
                                               'one; unset for the others.'),
         'recovered_members_per_1000_target_queries': 'True positives per 1,000 queries to the target.',
         'shadow_model_count': 'Shadow models the attack trained or reused.',
         'shadow_samples_per_dataset': 'Samples in each shadow dataset; unset for attacks without them.',
-        'reference_population_size': 'The population that RobustMIA and Attack-P compare with; unset for the others.',
+        'reference_population_size': 'The population that RMIA and Attack-P compare with; unset for the others.',
         'process_peak_memory_mb': 'Peak memory of the process, in MB.',
         'cuda_peak_memory_mb': 'Peak GPU memory, in MB; unset without CUDA.',
     },
@@ -808,6 +817,25 @@ def target_answer_attacks() -> str:
 
 
 myst_substitutions['target_answer_attacks'] = target_answer_attacks()
+
+
+def attack_score_kinds() -> dict:
+    """Return, for each attack page, whether its attacks' scores are 'graded' or '0 or 1' (binary_scores, else the
+    base class's value), as substitutions named scores_<page>. The classes name their page in their docstring."""
+    default = class_constant('src/mia/attacks/base_mia.py', 'BaseMIA', 'binary_scores')
+    kinds = {}
+    for path in sorted((REPO / 'src/mia/attacks').rglob('*.py')):
+        for node in ast.parse(path.read_text()).body:
+            page = re.search(r'Documentation: docs/attacks/(\w+)\.md', ast.get_docstring(node) or '') \
+                if isinstance(node, ast.ClassDef) else None
+            if page:
+                binary = class_constant(path.relative_to(REPO), node.name, 'binary_scores')
+                kind = '0 or 1' if (default if binary is None else binary) else 'graded'
+                assert kinds.setdefault(page.group(1), kind) == kind, f'Attacks of {page.group(1)}.md differ'
+    return {f'scores_{page}': kind for page, kind in kinds.items()}
+
+
+myst_substitutions.update(attack_score_kinds())
 
 
 # ---- API reference: one page per class, generated into reference/api/<section>/ and not committed ----

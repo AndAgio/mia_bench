@@ -27,7 +27,7 @@ A later run of the same experiment replaces the results and adds to the logs.
 ## Results
 
 A run gives one result per decision rule (`--decision_rule`, see [Decision rules](../attacks/decision_rules.md)),
-and for RobustMIA one per value of its `a` too. Each result has `params`, which say which one it is, e.g.
+and for RMIA one per value of its `a` too. Each result has `params`, which say which one it is, e.g.
 `{"decision_rule": "calibrated"}`, and its metrics.
 
 - `results.json` lists the results, each with its `params`, all its `metrics` (below) and `meta`, the time it was

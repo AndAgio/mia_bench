@@ -24,6 +24,7 @@ from src.mia.attacks.label_only import oslo
 from src.mia.attacks.label_only.oslo import Ensemble, OsloMIA
 from src.utils.configs import OsloAttackConfig, generate_configs_from_settings
 from src.utils.settings import build_parser
+from src.utils.variables import SYNTHETIC_DATASETS, UNIT_RANGE_TABULAR_DATASETS
 
 
 class Silent:
@@ -54,34 +55,38 @@ def cnn(seed, classes=3):
                                torch.nn.Flatten(), torch.nn.Linear(4, classes)).double().eval()
 
 
-def attack(source, validation, normalization=None, target=None, **configs):
-    """An OSLO attack with the given source and validation models; normalization=None means tabular data."""
+def attack(source, validation, normalization=None, target=None, unit_range=True, **configs):
+    """An OSLO attack with the given source and validation models; normalization=None means tabular data, whose
+    features lie in [0, 1] unless unit_range is False."""
     instance = object.__new__(OsloMIA)
     instance.logger, instance.seed = Silent(), 0
     instance.attack_configs = OsloAttackConfig(**{'K': 2, 'N': 3, 'max_epsilon': 0.3, 'ga_mode': 'ifgsm', **configs})
     instance.normalization = normalization
+    instance.unit_range = normalization is not None or unit_range
     instance.source_ensemble, instance.validation_ensemble = Ensemble(source), Ensemble(validation)
     instance.defender_model = target
     instance.evaluation_configs = SimpleNamespace(decision_rules=['attack'], calibration_fpr=0.1)
     return instance
 
 
-def reference_query(x, y, source, validation, K, N, max_epsilon, tau):
+def reference_query(x, y, source, validation, K, N, max_epsilon, tau, unit_range=True):
     """Alg. 1 for one sample, with GA-Attack's signed steps of 1.25 eps_k / N and plain gradients; it stops once every
-    validation model's confidence in the label is below tau."""
+    validation model's confidence in the label is below tau. Inputs stay in [0, 1] when unit_range is True."""
+    def valid(inputs):
+        return inputs.clamp(0, 1) if unit_range else inputs
     delta = torch.zeros_like(x)
     for stage in range(1, K + 1):
         budget = stage * max_epsilon / K
         for _ in range(N):
             delta.requires_grad_(True)
-            loss = F.cross_entropy(source((x + delta).clamp(0, 1)), y)
+            loss = F.cross_entropy(source(valid(x + delta)), y)
             gradient, = torch.autograd.grad(loss, delta)
             delta = (delta.detach() + 1.25 * budget / N * gradient.sign()).clamp(-budget, budget)
-            query = (x + delta).clamp(0, 1)
+            query = valid(x + delta)
             with torch.no_grad():
                 if all(F.softmax(model(query), dim=1)[0, y].item() < tau for model in validation):
                     return query
-    return (x + delta).clamp(0, 1)
+    return valid(x + delta)
 
 
 class OsloSearchTests(unittest.TestCase):
@@ -126,6 +131,25 @@ class OsloSearchTests(unittest.TestCase):
         self.assertLessEqual((queries - x).abs().max().item(), 0.1 + 1e-12)
         self.assertTrue(((queries >= 0) & (queries <= 1)).all())
 
+    def test_unbounded_tabular_features_are_perturbed_as_they_are(self):
+        # Gaussian features, like the synthetic datasets': most lie outside [0, 1], and no clamp moves them there.
+        source, validation = linear(0), [linear(1), linear(3)]
+        x = torch.randn(6, 4, generator=torch.Generator().manual_seed(0), dtype=torch.float64) * 2
+        y = torch.tensor([0, 1, 2, 0, 1, 2])
+        found = attack([source], validation, unit_range=False, threshold=0.3).search_batch(x, y, [0.3])[0.3]
+        for i in range(len(x)):
+            expected = reference_query(x[i:i + 1], y[i:i + 1], source, validation, 2, 3, 0.3, 0.3, unit_range=False)
+            torch.testing.assert_close(found[i:i + 1], expected)
+        self.assertLessEqual((found - x).abs().max().item(), 0.3 + 1e-12)
+        self.assertTrue(((found < 0) | (found > 1)).any())
+
+    def test_only_tabular_datasets_with_features_in_0_1_are_kept_there(self):
+        # The synthetic datasets' Gaussian features lie mostly outside [0, 1]: a clamp would rewrite them.
+        self.assertFalse(set(SYNTHETIC_DATASETS) & set(UNIT_RANGE_TABULAR_DATASETS))
+        x = torch.tensor([[-0.5, 0.5, 1.5]])
+        torch.testing.assert_close(attack([linear(0)], [linear(1)]).to_valid_range(x), torch.tensor([[0., 0.5, 1.]]))
+        torch.testing.assert_close(attack([linear(0)], [linear(1)], unit_range=False).to_valid_range(x), x)
+
     def test_batched_queries_equal_queries_searched_one_sample_at_a_time(self):
         mean, std = torch.tensor([.4, .5, .6]).view(1, 3, 1, 1), torch.tensor([.2, .25, .3]).view(1, 3, 1, 1)
         images = torch.randn(7, 3, 8, 8, dtype=torch.float64)
@@ -146,19 +170,21 @@ class OsloSearchTests(unittest.TestCase):
                         alone, _ = instance.search_queries(data, [0.3], torch.device('cpu'))
                     torch.testing.assert_close(batched[0.3], alone[0.3], rtol=0, atol=1e-12)
 
-    def test_images_are_searched_as_pixels_and_sent_normalised_once_each(self):
+    def test_images_are_searched_as_pixels_and_sent_normalised_once_per_tau(self):
         mean, std = torch.tensor([.4, .5, .6]).view(1, 3, 1, 1), torch.tensor([.2, .25, .3]).view(1, 3, 1, 1)
         target = CountingModel(cnn(9))
         pixels = torch.rand(4, 3, 8, 8, dtype=torch.float64)
         data = IndexedDataset(torch.utils.data.TensorDataset((pixels - mean) / std, torch.tensor([0, 1, 2, 0])))
         instance = attack([cnn(10)], [cnn(11)], (mean.double(), std.double()), target=target, max_epsilon=0.)
         torch.testing.assert_close(instance.to_search_space(data.dataset.tensors[0]), pixels)
-        [output] = instance.score(data, device='cpu')
-        sent = torch.cat(target.queries)
-        self.assertEqual(len(sent), 4)
+        outputs = instance.score(data, device='cpu')
+        self.assertEqual(len(outputs), len(oslo.TAU_GRID))
+        sent = torch.cat(target.queries).view(len(outputs), *pixels.shape)
         # With no budget, each query is the sample itself, normalised as the target trained on it.
-        torch.testing.assert_close(sent, (pixels - mean) / std)
-        np.testing.assert_array_equal(output.scores, output.decisions)
+        for queries in sent:
+            torch.testing.assert_close(queries, (pixels - mean) / std)
+        for output in outputs:
+            np.testing.assert_array_equal(output.scores, output.decisions)
 
     def test_input_diversity_resizes_and_pads_as_ga_attack(self):
         x = torch.rand(2, 3, 32, 32)
@@ -260,10 +286,10 @@ class OsloSurrogateTests(unittest.TestCase):
 
 class OsloRuleTests(unittest.TestCase):
     """The decision rules each query the auditing samples at their own tau."""
-    def instance(self, rules, fpr=0.1):
+    def instance(self, rules, fpr=0.1, shots=1):
         instance = object.__new__(OsloMIA)
         instance.logger = Silent()
-        instance.attack_configs = OsloAttackConfig()
+        instance.attack_configs = OsloAttackConfig(shots=shots)
         instance.evaluation_configs = SimpleNamespace(decision_rules=rules, calibration_fpr=fpr)
         instance.calibrated_tau = None
         instance.calibration_manager = SimpleNamespace(get=lambda: list(range(10)))
@@ -279,8 +305,8 @@ class OsloRuleTests(unittest.TestCase):
 
     def test_calibrated_tau_is_the_largest_whose_calibration_rate_meets_the_fpr(self):
         # Of 10 calibration samples, the target keeps the label of fewer as tau falls along the grid.
-        kept = [5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1]
-        for fpr, expected in ((0.3, oslo.TAU_GRID[4]), (0.1, oslo.TAU_GRID[8]), (0.0, min(oslo.TAU_GRID))):
+        kept = [6] * 5 + [5] * 5 + [4] * 5 + [3] * 5 + [1] * 5
+        for fpr, expected in ((0.3, oslo.TAU_GRID[15]), (0.1, oslo.TAU_GRID[20]), (0.0, min(oslo.TAU_GRID))):
             with self.subTest(fpr=fpr):
                 instance = self.instance(['calibrated'], fpr)
                 self.fake_search(instance, {tau: (np.arange(10) < count).astype(np.int64)
@@ -300,13 +326,25 @@ class OsloRuleTests(unittest.TestCase):
         self.assertEqual(sorted(o.params['tau'] for o in instance.audit_scores), sorted(oslo.TAU_GRID))
         instance.audit_manager = SimpleNamespace(get_membership_labels=lambda: member.astype(np.int64))
         instance.results_manager = SimpleNamespace(set_result=lambda *args: None)
-        recorded = {}
-        instance.compute_stats = lambda scores, decisions, params, decision_source, decision_threshold: \
-            recorded.setdefault(params['decision_rule'], (decision_threshold, decisions.tolist()))
+        recorded, curves = {}, []
+        instance.compute_stats = lambda scores, decisions, params, decision_source, decision_threshold, \
+            operating_points: (curves.append(operating_points),
+                               recorded.setdefault(params['decision_rule'], (decision_threshold, decisions.tolist())))
         instance.evaluate()
         self.assertEqual(recorded['attack'][0], 0.01)
         self.assertEqual(recorded['calibrated'], (0.05, answers[0.05].tolist()))
         self.assertEqual(recorded['oracle'], (0.002, answers[0.002].tolist()))
+        # Every rule's ROC joins the runs at every tau of the grid; the queries at the 22 tau that no rule decides
+        # with are counted apart.
+        for curve in curves:
+            self.assertEqual(list(curve.settings), list(oslo.TAU_GRID))
+            np.testing.assert_array_equal(curve.decisions, [answers[tau] for tau in oslo.TAU_GRID])
+        self.assertEqual(instance.curve_queries, 10 * (len(oslo.TAU_GRID) - 3))
+
+    def test_the_auditing_samples_are_queried_at_every_tau_for_the_roc(self):
+        instance = self.instance(['attack'], fpr=0.1)
+        instance.attack_configs = OsloAttackConfig(threshold=0.03)
+        self.assertEqual(instance.queried_thresholds(), sorted(set(oslo.TAU_GRID) | {0.03}, reverse=True))
 
     def test_the_attack_rule_alone_costs_one_query_per_sample_and_no_calibration(self):
         instance = self.instance(['attack'])
@@ -318,6 +356,67 @@ class OsloRuleTests(unittest.TestCase):
         self.assertTrue(instance.needs_calibration())
         with self.assertRaisesRegex(RuntimeError, 'calibration samples'):
             instance.rule_thresholds()
+
+
+class OsloMultiShotTests(unittest.TestCase):
+    """The paper's multi-shot extension (Sec. 5.4): a member keeps its label on the query at tau and at the higher
+    taus just above it."""
+    instance = OsloRuleTests.instance
+    fake_search = OsloRuleTests.fake_search
+
+    def test_the_shots_are_tau_and_the_values_of_the_grid_just_above_it(self):
+        for shots, tau, expected in ((1, 0.01, [0.01]), (3, 0.01, [0.05, 0.02, 0.01]), (3, 0.7, [0.9, 0.8, 0.7]),
+                                     (2, 0.015, [0.02, 0.015]), (3, 0.9998, [0.9999, 0.9998]),
+                                     (3, 0.9999, [0.9999])):
+            with self.subTest(shots=shots, tau=tau):
+                self.assertEqual(self.instance(['attack'], shots=shots).shot_thresholds(tau), expected)
+
+    def test_the_attack_rule_queries_each_shot_and_calls_members_only_the_samples_that_keep_every_label(self):
+        instance = self.instance(['attack'], shots=3)
+        self.assertEqual(instance.rule_thresholds(), [0.05, 0.02, 0.01])
+        answers = {tau: np.ones(10, dtype=np.int64) for tau in oslo.TAU_GRID}
+        answers[0.05][0], answers[0.02][1], answers[0.01][2] = 0, 0, 0
+        answers[0.1][3] = 0                                # not a shot at tau 0.01 with three shots
+        self.fake_search(instance, answers)
+        instance.audit_scores = instance.score(list(range(10)), device='cpu')
+        self.assertEqual(sorted(o.params['tau'] for o in instance.audit_scores), sorted(oslo.TAU_GRID))
+        instance.audit_manager = SimpleNamespace(get_membership_labels=lambda: np.r_[np.ones(5), np.zeros(5)])
+        recorded = {}
+        instance.compute_stats = lambda scores, decisions, params, decision_source, decision_threshold, **_: \
+            recorded.setdefault(params['decision_rule'], (decision_threshold, decisions.tolist()))
+        instance.evaluate()
+        self.assertEqual(recorded['attack'], (0.01, [0, 0, 0] + [1] * 7))
+        self.assertEqual(instance.curve_queries, 10 * (len(oslo.TAU_GRID) - 3))
+
+    def test_the_calibration_and_the_oracle_combine_the_shots_as_the_attack_rule(self):
+        # Each tau of the grid loses a different calibration sample: one shot calls 9 of 10 members at every tau, two
+        # shots call 8 below the top of the grid.
+        answers = {tau: np.ones(10, dtype=np.int64) for tau in oslo.TAU_GRID}
+        for position, tau in enumerate(oslo.TAU_GRID):
+            answers[tau][position % 10] = 0
+        for shots, expected in ((1, min(oslo.TAU_GRID)), (2, oslo.TAU_GRID[1])):
+            with self.subTest(shots=shots):
+                instance = self.instance(['calibrated', 'oracle'], fpr=0.8, shots=shots)
+                self.fake_search(instance, answers)
+                instance.score_calibration(device='cpu')
+                self.assertEqual(instance.calibrated_tau, expected)
+        # The oracle: the auditing samples 0-4 are members; only the shots at 0.9 and 0.8 together leave out every
+        # non-member but one, while each alone leaves out two.
+        member = np.r_[np.ones(5), np.zeros(5)].astype(bool)
+        answers = {tau: np.ones(10, dtype=np.int64) for tau in oslo.TAU_GRID}
+        answers[0.9][5:7] = 0
+        answers[0.8][7:9] = 0
+        for shots, expected in ((1, 0.9), (2, 0.8)):
+            with self.subTest(oracle_shots=shots):
+                instance = self.instance(['oracle'], shots=shots)
+                self.fake_search(instance, answers)
+                instance.audit_scores = instance.score(list(range(10)), device='cpu')
+                instance.audit_manager = SimpleNamespace(get_membership_labels=lambda: member.astype(np.int64))
+                recorded = {}
+                instance.compute_stats = lambda scores, decisions, params, decision_source, decision_threshold, **_: \
+                    recorded.setdefault(params['decision_rule'], decision_threshold)
+                instance.evaluate()
+                self.assertEqual(recorded['oracle'], expected)
 
 
 def main():

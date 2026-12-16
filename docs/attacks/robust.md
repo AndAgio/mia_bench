@@ -49,7 +49,7 @@ one shadow model with the others as references and keeping the a with the best A
 this procedure on the attacker's own shadow models, with no target model:
 
 ```bash
-python tests/tune_robust_a.py --dataset svhn --n_shadows 2 --device mps
+python tests/tune_robust_a.py --dataset svhn --n_shadows 2
 ```
 
 A tuned a depends on how the shadow models are trained, so tune it with the training options you will attack with.

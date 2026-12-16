@@ -81,7 +81,8 @@ Scoring a sample sends the target one query per step until its label changes, at
 ({{dh_n_queries}}, the paper's K). The paper finds K from 10 to 50 enough (Sec. 3.2). The paper's last step, the fixed
 input itself, is not sent: the fixedBD is K whether or not the label changes there. A sample took 12 queries on average
 in the CIFAR-10 test, and 5 on Purchase. Labelling the shadow dataset costs one query per sample, and the random images
-one each; these setup queries are not in the query counts. Most of the time goes to training the shadow models.
+one each; these setup queries are counted in `target_model_queries_setup`. Most of the time goes to training the
+shadow models.
 
 ## Usage
 

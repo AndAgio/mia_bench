@@ -8,21 +8,28 @@ MemGuard, Purifier and `hamp_test` act only at inference and leave these feature
 `neural_feat` measures what the undefended model leaks to an attacker who can read its features. The run log notes
 these pairings.
 
-| Attack | `--attacker_mode` | Reads | Paper |
-|---|---|---|---|
-| [LiRA](lira.md) | `lira`, `offline_lira` | scores | [paper](https://arxiv.org/abs/2112.03570) |
-| [RMIA](robust.md) | `online_robust`, `offline_robust` | scores | [paper](https://arxiv.org/abs/2312.03262) |
-| [Quantile regression](quantile.md) | `quantile` | scores | [paper](https://proceedings.neurips.cc/paper_files/paper/2023/hash/01328d0767830e73a612f9073e9ff15f-Abstract-Conference.html) |
-| [Shadow-model classifier](neural.md) | `neural_prob`, `neural_logit`, `neural_feat`, `online_neural_*` | scores, or features | [paper](https://arxiv.org/abs/1610.05820) |
-| [Attack-R](attack_r_p.md) | `rmia_loss`, `rmia_confidence`, `rmia_entropy` | scores | [paper](https://arxiv.org/abs/2111.09679) |
-| [Attack-P](attack_r_p.md) | `pmia_loss`, `pmia_confidence`, `pmia_entropy` | scores | [paper](https://arxiv.org/abs/2111.09679) |
-| [Boundary distance, supervised](sba.md) | `sba`, `sba_qeba`, `sba_qeba-dct`, `sba_qeba-pca`, `sba_qeba-custom` | labels | [paper](https://arxiv.org/abs/2007.14321) |
-| [Boundary distance, unsupervised](uba.md) | `uba`, `uba_qeba`, `uba_qeba-dct`, `uba_qeba-custom` | labels | [paper](https://arxiv.org/abs/2007.15528) |
-| [Noise robustness](noise_robustness.md) | `noise_robust` | labels | [paper](https://arxiv.org/abs/2007.14321) |
-| [Transfer](transfer.md) | `transfer_loss`, `transfer_confidence`, `transfer_entropy` | labels | [paper](https://arxiv.org/abs/2007.15528) |
-| [OSLO](oslo.md) | `oslo`, `oslo_ifgsm`, `oslo_difgsm`, `oslo_mifgsm`, `oslo_tifgsm`, `oslo_tdmifgsm` | labels | [paper](https://proceedings.neurips.cc/paper_files/paper/2024/file/71f88122d414cfeb455ac0ed932fbe1f-Paper-Conference.pdf) |
-| [DHAttack](dh.md) | `dh`, `dh_black`, `dh_random` | labels | [paper](https://www.usenix.org/system/files/usenixsecurity25-li-hao.pdf) |
-| [YOQO](yoqo.md) | `online_yoqo`, `offline_yoqo` | labels | [paper](https://tianweiz07.github.io/Papers/24-iclr-1.pdf) |
+| Attack | `--attacker_mode` | Reads | Scores | Paper |
+|---|---|---|---|---|
+| [LiRA](lira.md) | `lira`, `offline_lira` | scores | {{scores_lira}} | [paper](https://arxiv.org/abs/2112.03570) |
+| [RMIA](robust.md) | `online_robust`, `offline_robust` | scores | {{scores_robust}} | [paper](https://arxiv.org/abs/2312.03262) |
+| [Quantile regression](quantile.md) | `quantile` | scores | {{scores_quantile}} | [paper](https://proceedings.neurips.cc/paper_files/paper/2023/hash/01328d0767830e73a612f9073e9ff15f-Abstract-Conference.html) |
+| [Shadow-model classifier](neural.md) | `neural_prob`, `neural_logit`, `neural_feat`, `online_neural_*` | scores, or features | {{scores_neural}} | [paper](https://arxiv.org/abs/1610.05820) |
+| [Attack-R](attack_r_p.md) | `rmia_loss`, `rmia_confidence`, `rmia_entropy` | scores | {{scores_attack_r_p}} | [paper](https://arxiv.org/abs/2111.09679) |
+| [Attack-P](attack_r_p.md) | `pmia_loss`, `pmia_confidence`, `pmia_entropy` | scores | {{scores_attack_r_p}} | [paper](https://arxiv.org/abs/2111.09679) |
+| [Boundary distance, supervised](sba.md) | `sba`, `sba_qeba`, `sba_qeba-dct`, `sba_qeba-pca`, `sba_qeba-custom` | labels | {{scores_sba}} | [paper](https://arxiv.org/abs/2007.14321) |
+| [Boundary distance, unsupervised](uba.md) | `uba`, `uba_qeba`, `uba_qeba-dct`, `uba_qeba-custom` | labels | {{scores_uba}} | [paper](https://arxiv.org/abs/2007.15528) |
+| [Noise robustness](noise_robustness.md) | `noise_robust` | labels | {{scores_noise_robustness}} | [paper](https://arxiv.org/abs/2007.14321) |
+| [Transfer](transfer.md) | `transfer_loss`, `transfer_confidence`, `transfer_entropy` | labels | {{scores_transfer}} | [paper](https://arxiv.org/abs/2007.15528) |
+| [OSLO](oslo.md) | `oslo`, `oslo_ifgsm`, `oslo_difgsm`, `oslo_mifgsm`, `oslo_tifgsm`, `oslo_tdmifgsm` | labels | {{scores_oslo}} | [paper](https://proceedings.neurips.cc/paper_files/paper/2024/file/71f88122d414cfeb455ac0ed932fbe1f-Paper-Conference.pdf) |
+| [DHAttack](dh.md) | `dh`, `dh_black`, `dh_random` | labels | {{scores_dh}} | [paper](https://www.usenix.org/system/files/usenixsecurity25-li-hao.pdf) |
+| [YOQO](yoqo.md) | `online_yoqo`, `offline_yoqo` | labels | {{scores_yoqo}} | [paper](https://tianweiz07.github.io/Papers/24-iclr-1.pdf) |
+
+An attack with graded scores ranks the samples, and its AUC measures that ranking over every threshold. An attack
+whose scores are 0 or 1 gives decisions directly, so its AUC is only the mean of its true-positive and true-negative
+rates at those decisions, usually lower than the AUC of a graded attack that reaches the same point. Compare such an
+attack by the point it reaches, its TPR at its FPR, rather than by its AUC. [OSLO](oslo.md) is the exception: each of
+its {{oslo_tau_count}} values of τ is a run with its own decisions, and its ROC joins their points, so its AUC and
+TPR at a fixed FPR compare with those of graded attacks.
 
 The `rmia_*` modes run Attack-R, not RMIA. `sba` and `uba` find the boundary with HopSkipJump, and the `_qeba` modes
 with QEBA.

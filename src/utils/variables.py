@@ -173,6 +173,9 @@ BOUNDARY_N_QUERIES = 2500
 QEBA_REDUCTION_FACTOR = 2
 # Datasets whose features are binary: noise robustness flips them instead of adding Gaussian noise.
 BINARY_FEATURE_DATASETS = ['purchase', 'texas']
+# Tabular datasets whose features all lie in [0, 1] (binary on purchase and texas, TF-IDF weights on news): OSLO keeps
+# its queries in that range, as it keeps pixels. The synthetic datasets' Gaussian features have no bounds.
+UNIT_RANGE_TABULAR_DATASETS = ['purchase', 'texas', 'news']
 # Datasets whose samples are feature vectors rather than images: they take the tabular MLP.
 TABULAR_DATASETS = ['purchase', 'texas', 'news', 'synthetic', 'subclass_synthetic']
 # The architecture of the target and of the attacker's models when --defender_model or --attacker_model is unset.
@@ -202,6 +205,13 @@ SYNTHETIC_TRAIN_SHARE = 0.8
 NOISE_ROBUSTNESS_IMAGE_SIGMAS = [0.02, 0.03, 0.05, 0.07, 0.1]
 NOISE_ROBUSTNESS_CODE_FLIPPED_FEATURES = [1, 2, 3, 5, 10]
 NOISE_ROBUSTNESS_TABULAR_SIGMAS = [0.002, 0.005, 0.01, 0.02]
+# Shadow samples of each kind, members and non-members of the shadow model, on which the noise robustness attack
+# chooses its noise level and threshold, when --attacker_noise_robust_threshold_samples is unset. The authors' code
+# uses 2,500 of each. For the supervised boundary attack, 500 of each chose as good a threshold in a test on
+# CIFAR-10 (docs/attacks/sba.md); here each sample costs n_queries queries per noise level. Unlike that attack's
+# threshold, these samples also choose the noise level, which sets the scores: if the AUC is lower than expected, try
+# more.
+NOISE_ROBUSTNESS_THRESHOLD_SAMPLES = 500
 
 # YOQO (src/mia/attacks/label_only/yoqo.py, docs/attacks/yoqo.md): the paper's settings (Sec. 4, Implementations). The
 # search for the query stops once its loss is at most 4 online and 8 offline, summed over the paper's 16 in/out pairs

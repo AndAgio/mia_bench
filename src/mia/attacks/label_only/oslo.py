@@ -8,12 +8,13 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
-from src.mia.attacks.base_mia import BaseMIA, MembershipScores
+from src.mia.attacks.base_mia import BaseMIA, MembershipScores, OperatingPoints
 from src.mia.attacks.label_only.helpers.pixels import PixelInputModel, pixel_normalization
 from src.mia.helpers.shadow_manager import ShadowManager, seeded_train_configs
 from src.models import ARCHITECTURES, get_model
 from src.utils import convert_to_hms
 from src.utils.configs import AttackerConfigs, TrainConfigs
+from src.utils.variables import UNIT_RANGE_TABULAR_DATASETS
 
 
 # Samples whose queries are searched for together. Each sample keeps its own stops, so the queries are those of a
@@ -33,10 +34,14 @@ STEP_FACTOR = 1.25
 # architectures that build for the dataset's inputs, but ViT, whose pretrained weights the others lack, and the
 # target's.
 RANDOM_ARCHITECTURE_STREAM = 7
-# The thresholds tau that the calibrated and oracle rules choose among, through the paper's 0.1, 0.01 and 0.001
-# (Table 7, App. A.5): the higher ones, at which every validation model is fooled sooner, give the higher
-# false-positive rates. One search per sample serves them all.
-TAU_GRID = (0.9, 0.7, 0.5, 0.3, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001)
+# The thresholds tau of OSLO's ROC, one point each, among which the calibrated and oracle rules choose: steps of 1, 2
+# and 5 in tau from 1e-4 to 0.1, the same in 1 - tau from 0.1 to 1e-4, and 0.2 to 0.8 between, through the paper's
+# 0.1, 0.01 and 0.001 (Table 7, App. A.5). The higher ones, at which every validation model is fooled sooner, give
+# the higher false-positive rates; both ends are covered, for validation models more and less confident than on
+# CIFAR-10. One search per sample serves them all. With several shots, the extra shots of a tau are the values just
+# above it.
+TAU_GRID = (0.9999, 0.9998, 0.9995, 0.999, 0.998, 0.995, 0.99, 0.98, 0.95, 0.9, 0.8, 0.7, 0.5, 0.3, 0.2, 0.1, 0.05,
+            0.02, 0.01, 0.005, 0.002, 0.001, 0.0005, 0.0002, 0.0001)
 METHODS_WITH_DIVERSITY = ('difgsm', 'tdmifgsm')
 METHODS_WITH_KERNEL = ('tifgsm', 'tdmifgsm')
 METHODS_WITH_MOMENTUM = ('mifgsm', 'tdmifgsm')
@@ -81,11 +86,20 @@ class OsloMIA(BaseMIA):
     Documentation: docs/attacks/oslo.md.
     For each sample, a transfer attack on source models perturbs the sample within a budget that grows in stages, and
     stops once every validation model's confidence in its label falls below a threshold tau (Alg. 1). The target gets
-    that query once: the sample is a member when the target keeps its label. Images are perturbed as pixels in [0, 1].
+    that query once: the sample is a member when the target keeps its label. Images are perturbed as pixels in [0, 1],
+    tabular features as they are, kept in [0, 1] only on the datasets whose features all lie in it.
     The decision rules set tau, each with its own query: the attack rule uses --attacker_oslo_threshold; the
     calibrated rule the largest tau whose share of calibration samples called members is at most --calibration_fpr,
     as the paper's App. A.4.2 suggests; the oracle rule the tau that best separates the auditing samples.
+    With --attacker_oslo_shots above 1, the paper's multi-shot extension (Sec. 5.4), a sample is a member when the
+    target keeps its label on the queries at tau and at the next higher taus of TAU_GRID (shot_thresholds).
+    The ROC joins the points of the runs at every tau of TAU_GRID, as the paper draws it (Sec. 4.2.1): the auditing
+    samples get one query at each, and the queries at the tau no rule decides with are counted apart (curve_queries).
     """
+    # Each score is a decision, 0 or 1. Unlike other such attacks, the calibrated rule does not keep the attack's
+    # decisions: it sets its own tau on the calibration samples (needs_calibration, evaluate). The ROC comes from the
+    # runs at every tau, not from the scores.
+    binary_scores = True
 
     def __init__(self,
                 defender_model: torch.nn.Module,
@@ -98,6 +112,8 @@ class OsloMIA(BaseMIA):
         assert self.shadow_configs.n_shadow_datasets == 1, \
             f"OSLO trains its surrogates on one shadow dataset, got {self.shadow_configs.n_shadow_datasets}."
         self.normalization = pixel_normalization(self.base_dataset_configs)
+        # Pixels, and the features of the tabular datasets that all lie in [0, 1], stay in [0, 1] (to_valid_range).
+        self.unit_range = self.is_image or self.base_dataset_configs.name in UNIT_RANGE_TABULAR_DATASETS
         self.input_shape = tuple(self.audit_manager.get(labels='original')[0][0].shape)
         rng = np.random.default_rng([self.seed, RANDOM_ARCHITECTURE_STREAM])
         self.source_architectures = self.resolve_architectures(self.attack_configs.source_models, rng)
@@ -122,6 +138,15 @@ class OsloMIA(BaseMIA):
     def is_image(self) -> bool:
         """Return whether the samples are images, perturbed as pixels."""
         return self.normalization is not None
+
+    def to_valid_range(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the inputs within their valid range: [0, 1] for pixels and for the tabular features that all lie
+        in it (UNIT_RANGE_TABULAR_DATASETS); other features, like the synthetic datasets' Gaussian ones, unbounded."""
+        return x.clamp(0, 1) if self.unit_range else x
+
+    def needs_calibration(self) -> bool:
+        """Return whether the calibrated rule is among the decision rules: it sets tau on the calibration samples."""
+        return 'calibrated' in self.evaluation_configs.decision_rules
 
     def fits(self, name: str) -> bool:
         """Return whether the architecture builds for the dataset's inputs and classes."""
@@ -173,24 +198,42 @@ class OsloMIA(BaseMIA):
         self.source_ensemble = Ensemble(models[:n_source]).eval()
         self.validation_ensemble = Ensemble(models[n_source:]).eval()
 
+    def shot_thresholds(self, tau: float) -> List[float]:
+        """Return the thresholds of the shots that decide at tau, highest first: tau, after the --attacker_oslo_shots
+        - 1 values of TAU_GRID just above it, or as many as there are (Sec. 5.4: the current shot and the previous,
+        higher ones). With one shot, tau alone."""
+        higher = sorted(t for t in TAU_GRID if t > tau)[:self.attack_configs.shots - 1]
+        return sorted(higher, reverse=True) + [tau]
+
+    def shot_decisions(self, answers: Dict[float, np.ndarray], tau: float) -> np.ndarray:
+        """Return 1 where the target kept the label on the query of every shot that decides at tau, 0 otherwise."""
+        return np.minimum.reduce([answers[t] for t in self.shot_thresholds(tau)])
+
     def rule_thresholds(self) -> List[float]:
-        """Return the thresholds tau the decision rules query the auditing samples at, one query each."""
+        """Return the thresholds tau the decision rules query the auditing samples at, one query each: each rule's
+        tau and, with several shots, the higher ones that decide with it."""
         rules = self.evaluation_configs.decision_rules
         thresholds = set()
         if 'attack' in rules:
-            thresholds.add(self.attack_configs.threshold)
+            thresholds.update(self.shot_thresholds(self.attack_configs.threshold))
         if 'calibrated' in rules:
             if self.calibrated_tau is None:
                 raise RuntimeError("OSLO sets the calibrated rule's tau on the calibration samples: "
                                    'score them first.')
-            thresholds.add(self.calibrated_tau)
+            thresholds.update(self.shot_thresholds(self.calibrated_tau))
         if 'oracle' in rules:
             thresholds.update(TAU_GRID)
         return sorted(thresholds, reverse=True)
 
+    def queried_thresholds(self) -> List[float]:
+        """Return the thresholds tau the auditing samples are queried at: every tau of TAU_GRID, for the ROC, and
+        the rules' own."""
+        return sorted(set(TAU_GRID) | set(self.rule_thresholds()), reverse=True)
+
     def score_calibration(self, device: Union[torch.device, str] = 'cpu'):
         """Set the calibrated rule's tau: the largest of TAU_GRID whose share of calibration samples called members
-        is at most --calibration_fpr, or the smallest if none is (the paper's App. A.4.2).
+        is at most --calibration_fpr, or the smallest if none is (the paper's App. A.4.2). With several shots, a
+        sample is called a member as in the auditing.
 
         Each calibration sample is searched once, and sent to the target once for each tau of the grid.
         """
@@ -201,8 +244,8 @@ class OsloMIA(BaseMIA):
         dataset = self.calibration_manager.get()
         self.logger.print_it(f'OSLO: setting tau on the {len(dataset)} calibration samples...')
         queries, labels = self.search_queries(dataset, TAU_GRID, device)
-        self.calibration_rates = {tau: float(self.query_target(queries[tau], labels, device).mean())
-                                  for tau in TAU_GRID}
+        answers = {tau: self.query_target(queries[tau], labels, device) for tau in TAU_GRID}
+        self.calibration_rates = {tau: float(self.shot_decisions(answers, tau).mean()) for tau in TAU_GRID}
         fpr = self.evaluation_configs.calibration_fpr
         allowed = [tau for tau in TAU_GRID if self.calibration_rates[tau] <= fpr]
         self.calibrated_tau = max(allowed) if allowed else min(TAU_GRID)
@@ -212,15 +255,20 @@ class OsloMIA(BaseMIA):
                              + '.')
 
     def score(self, dataset, device: Union[torch.device, str] = 'cpu'):
-        """Score each sample 1 when the target keeps its label on its query, 0 otherwise, for each rule's tau.
+        """Score each sample 1 when the target keeps its label on its query, 0 otherwise, for each tau of the ROC
+        and of the rules (queried_thresholds).
 
-        One search per sample serves every tau; each tau costs one target query per sample.
+        One search per sample serves every tau; each tau costs one target query per sample. The shots of a rule
+        combine in evaluate.
         """
         if isinstance(device, str):
             device = self.get_device(dev_str=device)
         self.logger.print_it('OSLO: searching for the queries...')
         start = time.time()
-        thresholds = self.rule_thresholds()
+        thresholds = self.queried_thresholds()
+        if self.attack_configs.shots > 1:
+            self.logger.print_it(f'OSLO: {self.attack_configs.shots} shots; the rules decide with the queries at tau '
+                                 + ', '.join(f'{tau:g}' for tau in self.rule_thresholds()) + '.')
         queries, labels = self.search_queries(dataset, thresholds, device)
         outputs = []
         for tau in thresholds:
@@ -231,29 +279,35 @@ class OsloMIA(BaseMIA):
         return outputs
 
     def evaluate(self):
-        """Record each rule's decisions: the answers to the queries at its tau, as scores of 0 or 1.
+        """Record each rule's decisions: the answers to the queries at its tau, combined over its shots, as scores of
+        0 or 1. The ROC, the same for every rule, joins the points of the runs at each tau of TAU_GRID.
 
-        The oracle rule's tau is the one of TAU_GRID with the largest TPR - FPR on the auditing samples.
+        The oracle rule's tau is the one of TAU_GRID with the largest TPR - FPR on the auditing samples. The queries
+        at the tau that no rule decides with, sent only for the ROC, are counted in curve_queries.
         """
         assert self.audit_scores is not None, 'Score the auditing samples before evaluating them.'
         labels = np.asarray(self.audit_manager.get_membership_labels()).astype(bool)
         answers = {output.params['tau']: output.scores for output in self.audit_scores}
-        results = []
+        grid = {t: self.shot_decisions(answers, t) for t in TAU_GRID}
+        runs = OperatingPoints(np.stack([grid[t] for t in TAU_GRID]), TAU_GRID)
+        results, deciding = [], set()
         for rule in self.evaluation_configs.decision_rules:
             if rule == 'attack':
                 tau = self.attack_configs.threshold
             elif rule == 'calibrated':
                 tau = self.calibrated_tau
             else:
-                advantage = {t: answers[t][labels].mean() - answers[t][~labels].mean() for t in TAU_GRID}
+                advantage = {t: grid[t][labels].mean() - grid[t][~labels].mean() for t in TAU_GRID}
                 tau = max(TAU_GRID, key=lambda t: advantage[t])
-            decisions = answers[tau]
+            deciding.update(self.shot_thresholds(tau))
+            decisions = self.shot_decisions(answers, tau)
             params = {'decision_rule': rule}
             results.append(self.compute_stats(decisions.astype(np.float64), decisions=decisions, params=params,
-                                              decision_source=rule, decision_threshold=tau))
+                                              decision_source=rule, decision_threshold=tau, operating_points=runs))
             if rule == 'calibrated':
                 fpr = float(self.evaluation_configs.calibration_fpr)
                 self.results_manager.set_result(params, 'calibration_fpr', fpr)
+        self.curve_queries = len(labels) * len(set(answers) - deciding)
         return results
 
     def to_search_space(self, x: torch.Tensor) -> torch.Tensor:
@@ -445,12 +499,12 @@ class OsloMIA(BaseMIA):
             # As in GA-Attack, the momentum restarts at each stage.
             momentum = torch.where((step == 0).view(shape), torch.zeros_like(momentum), momentum)
             perturbation = delta.clone().requires_grad_(True)
-            logits = self.source_logits((inputs + perturbation).clamp(0, 1), stage, step, table)
+            logits = self.source_logits(self.to_valid_range(inputs + perturbation), stage, step, table)
             gradient, = torch.autograd.grad(F.cross_entropy(logits, labels, reduction='sum'), perturbation)
             direction = self.step_direction(gradient, momentum, slice(None), kernel)
             delta = (perturbation.detach() + STEP_FACTOR * budget / configs.N * direction.sign())
             delta = torch.maximum(torch.minimum(delta, budget), -budget)
-            adversarial = (inputs + delta).clamp(0, 1)
+            adversarial = self.to_valid_range(inputs + delta)
             confidence = self.validation_confidence(adversarial, labels)
             newly = ~stopped & (confidence < taus[None, :])
             if newly.any():

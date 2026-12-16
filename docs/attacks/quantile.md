@@ -12,6 +12,9 @@ score, which keeps the order of z and does not overflow; the ROC thresholds are 
 predicts one threshold for each level of a grid and ranks samples by how far their score exceeds the threshold at
 level 1 − α.
 
+To learn the target's scores, the attack sends it each of these non-members once, its training and validation
+samples; these queries are counted in `target_model_queries_setup`. Scoring then takes one query per sample.
+
 ## Usage
 
 ```bash

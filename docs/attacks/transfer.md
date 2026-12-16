@@ -43,7 +43,8 @@ shadow model trained for 30 epochs, with crops and flips, where theirs trains fo
 The values are AUCs. For the target trained on 100 images, the paper reports 0.94 for the transfer attack and 0.815
 for the baseline (Fig. 2).
 
-The cost is one query per shadow sample, to label it, and training the shadow model.
+The cost is one query per shadow sample, to label it, counted in `target_model_queries_setup`, and training the
+shadow model.
 
 ## Usage
 

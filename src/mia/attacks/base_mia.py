@@ -1,4 +1,4 @@
-from typing import List, NamedTuple, Optional, Union
+from typing import List, NamedTuple, Optional, Sequence, Tuple, Union
 import pathlib
 import torch
 import numpy as np
@@ -20,6 +20,37 @@ class MembershipScores(NamedTuple):
     decisions: Optional[np.ndarray] = None
     # The attack setting the scores come from, e.g. RobustMIA's alpha; None for attacks with a single setting.
     params: Optional[dict] = None
+
+
+class OperatingPoints(NamedTuple):
+    """The decisions, 0 or 1, of several runs of an attack that differ only in one setting, such as OSLO's tau: one
+    row per run, one column per auditing sample. Each run is one point of the attack's ROC."""
+    decisions: np.ndarray
+    # The setting of each run, recorded as the point's threshold.
+    settings: Sequence[float]
+
+
+def operating_point_roc(labels: np.ndarray,
+                        points: OperatingPoints) -> Tuple[np.ndarray, np.ndarray, List[Optional[float]]]:
+    """Return the ROC that joins the runs' points with straight lines, as roc_curve does: the false- and true-positive
+    rates in increasing order, and each point's setting.
+
+    The curve starts at (0, 0) and ends at (1, 1), whose settings are None. A run with a higher false-positive rate
+    and no higher true-positive rate than another is never worth choosing, so its point is left out. Any point on a
+    line between two runs' points is reached by choosing one of the two runs at random for each sample.
+    """
+    labels = np.asarray(labels).astype(bool)
+    decisions = np.asarray(points.decisions).astype(bool)
+    candidates = [(float(row[~labels].mean()), float(row[labels].mean()), float(setting))
+                  for row, setting in zip(decisions, points.settings)]
+    # Lowest false-positive rate first, and the highest true-positive rate first among equal ones.
+    kept = [(0.0, 0.0, None)]
+    for fpr, tpr, setting in sorted(candidates, key=lambda point: (point[0], -point[1])):
+        if tpr > kept[-1][1] and fpr < 1.0:
+            kept.append((fpr, tpr, setting))
+    kept.append((1.0, 1.0, None))
+    fpr, tpr, settings = zip(*kept)
+    return np.asarray(fpr), np.asarray(tpr), list(settings)
 
 
 # TODO: Let each attack adapt its queries to the defender's training augmentations, to test how far it gains from them.
@@ -96,6 +127,9 @@ class BaseMIA(Loggable):
                              f'threshold, which needs --n_calibration_samples above 0.')
         self.audit_scores = None
         self.calibration_scores = None
+        # Target queries sent while scoring the auditing samples only to draw the attack's ROC, not to decide: OSLO's
+        # queries at the tau its decision rules do not use. run.py counts them apart from the decisions' queries.
+        self.curve_queries = 0
         self.results_manager = ResultManager()
 
         # self.defender_dataset = defender_dataset
@@ -168,12 +202,15 @@ class BaseMIA(Loggable):
         return results
 
     def compute_stats(self, scores: np.array, decisions: np.array = None, params: dict = None,
-                      decision_source: str = 'attack', decision_threshold: float = None):
+                      decision_source: str = 'attack', decision_threshold: float = None,
+                      operating_points: Optional[OperatingPoints] = None):
         """Compute aggregate and per-sample MIA results.
 
         ``scores`` must be ordered like the auditing dataset and larger scores must
         indicate stronger membership evidence. ``decisions`` come from the decision rule,
         whose name and threshold (None for the attack's own decisions) are recorded.
+        ``operating_points``, the decisions of several runs of the attack, give the ROC instead of the scores, and so
+        the AUC, the TPR at fixed FPRs and the membership advantage, overall and per group (operating_point_roc).
         """
         if decisions is None:
             raise ValueError('compute_stats needs membership decisions: evaluate() makes them with the decision rule.')
@@ -193,7 +230,15 @@ class BaseMIA(Loggable):
         assert class_labels.shape == audit_labels.shape
         assert model_correctness.shape == audit_labels.shape
 
-        fpr, tpr, thresholds = roc_curve(audit_labels, scores)
+        def curve(mask: Optional[np.ndarray] = None):
+            """Return the ROC of the samples in the mask, or of all of them: from the scores, or from the runs."""
+            mask = np.ones(len(audit_labels), dtype=bool) if mask is None else mask
+            if operating_points is None:
+                return roc_curve(audit_labels[mask], scores[mask])
+            runs = OperatingPoints(np.asarray(operating_points.decisions)[:, mask], operating_points.settings)
+            return operating_point_roc(audit_labels[mask], runs)
+
+        fpr, tpr, thresholds = curve()
         auc_score = auc(fpr, tpr)
         decisions = np.asarray(decisions).reshape(-1)
         assert decisions.shape == audit_labels.shape, f"Unexpected shape for decisions: {decisions.shape}, expected {audit_labels.shape}"
@@ -237,7 +282,6 @@ class BaseMIA(Loggable):
 
         def group_stats(mask):
             group_labels = audit_labels[mask]
-            group_scores = scores[mask]
             group_decisions = decisions[mask]
             group_correct = group_decisions == group_labels
             group_tp = int(((group_decisions == 1) & (group_labels == 1)).sum())
@@ -274,7 +318,7 @@ class BaseMIA(Loggable):
                 'false_negatives': group_fn,
             }
             if len(np.unique(group_labels)) == 2:
-                group_fpr, group_tpr, _ = roc_curve(group_labels, group_scores)
+                group_fpr, group_tpr, _ = curve(mask)
                 output['auc'] = float(auc(group_fpr, group_tpr))
                 for target in (0.001, 0.01, 0.1):
                     output[f'tpr_at_fpr_{target}'] = (
@@ -341,7 +385,7 @@ class BaseMIA(Loggable):
                 'by_model_correctness': by_model_correctness,
                 'tpr': tpr.tolist(),
                 'fpr': fpr.tolist(),
-                'roc': thresholds.tolist()}
+                'roc': list(thresholds) if operating_points is not None else thresholds.tolist()}
         self.results_manager.add_results(params=params,
                                         results=results)
         return results
