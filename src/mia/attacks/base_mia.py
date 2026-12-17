@@ -12,6 +12,11 @@ from src.mia.helpers.decision_rules import decide
 from src.mia.helpers.results_manager import ResultManager
 from src.utils.configs import AttackerConfigs
 from src.utils.log import Loggable, get_logger_from_configs
+from src.utils.variables import (RELIABLE_TPR_FALSE_POSITIVES, RESULT_RANGE_PERCENTILES, RESULT_RANGE_RESAMPLES,
+                                 RESULT_RANGE_SEED)
+
+# The false-positive rates at which each result records the attack's TPR.
+FPR_LEVELS = (0.001, 0.01, 0.1)
 
 
 class MembershipScores(NamedTuple):
@@ -51,6 +56,79 @@ def operating_point_roc(labels: np.ndarray,
     kept.append((1.0, 1.0, None))
     fpr, tpr, settings = zip(*kept)
     return np.asarray(fpr), np.asarray(tpr), list(settings)
+
+
+def lowest_fpr(labels: np.ndarray, scores: np.ndarray,
+               points: Optional[OperatingPoints] = None) -> Optional[float]:
+    """Return the lowest false-positive rate at which the attack flags any sample: that of the samples tied at the
+    highest score or, with runs, that of the run flagging the fewest non-members among the runs that flag a sample.
+
+    None when there are no non-members, or when no run flags a sample. Below this rate, the attack's ROC is the line
+    from (0, 0) to its first point, reached only by flagging the samples of that point at random, so the TPR there is
+    recorded as unreachable (tpr_at_fpr).
+    """
+    labels = np.asarray(labels).astype(bool)
+    if labels.all():
+        return None
+    if points is None:
+        scores = np.asarray(scores)
+        return float(np.mean(scores[~labels] >= np.max(scores)))
+    decisions = np.asarray(points.decisions).astype(bool)
+    flagging = decisions[decisions.any(axis=1)]
+    return float(flagging[:, ~labels].mean(axis=1).min()) if len(flagging) else None
+
+
+def tpr_at_fpr(fpr: np.ndarray, tpr: np.ndarray, level: float, lowest: Optional[float]) -> Optional[float]:
+    """Return the highest true-positive rate on the ROC at a false-positive rate of at most the level, or None when
+    the attack's lowest false-positive rate is above the level, as for YOQO's single decision (lowest_fpr)."""
+    if lowest is not None and lowest > level * (1 + 1e-9):
+        return None
+    return float(np.max(tpr[fpr <= level])) if np.any(fpr <= level) else 0.0
+
+
+def reliable_tpr(n_non_members: int, level: float) -> bool:
+    """Return whether a false-positive rate allows enough false positives among the non-members for the TPR there to
+    be read as more than a rough indication (RELIABLE_TPR_FALSE_POSITIVES)."""
+    return n_non_members * level >= RELIABLE_TPR_FALSE_POSITIVES * (1 - 1e-9)
+
+
+def metric_ranges(labels: np.ndarray, scores: np.ndarray, decisions: np.ndarray,
+                  points: Optional[OperatingPoints] = None) -> dict:
+    """Return the 90% range of the AUC, of the TPR at each false-positive rate and of the decisions' recall and
+    specificity, keyed like the results with _low and _high, e.g. auc_low and auc_high.
+
+    Each resample draws as many members as were audited from the audited members, and as many non-members from the
+    audited non-members, with repeats (a stratified bootstrap), and recomputes the metrics from the same scores or
+    runs. The range covers the luck of which samples were audited, not the attacker's training or its calibration
+    samples. A resample whose lowest false-positive rate is above a level counts a TPR of 0 there. The ranges are None
+    without both members and non-members.
+    """
+    labels = np.asarray(labels).astype(bool)
+    names = ['auc', *(f'tpr_at_fpr_{level}' for level in FPR_LEVELS), 'recall', 'specificity']
+    members, non_members = np.flatnonzero(labels), np.flatnonzero(~labels)
+    if not len(members) or not len(non_members):
+        return {f'{name}_{side}': None for name in names for side in ('low', 'high')}
+    scores, decisions = np.asarray(scores), np.asarray(decisions)
+    runs = None if points is None else np.asarray(points.decisions)
+    rng = np.random.default_rng(RESULT_RANGE_SEED)
+    drawn_members = members[rng.integers(len(members), size=(RESULT_RANGE_RESAMPLES, len(members)))]
+    drawn_non_members = non_members[rng.integers(len(non_members), size=(RESULT_RANGE_RESAMPLES, len(non_members)))]
+    drawn_labels = np.r_[np.ones(len(members), dtype=bool), np.zeros(len(non_members), dtype=bool)]
+    values = {name: [] for name in names}
+    for resample_members, resample_non_members in zip(drawn_members, drawn_non_members):
+        drawn = np.r_[resample_members, resample_non_members]
+        if points is None:
+            fpr, tpr, _ = roc_curve(drawn_labels, scores[drawn])
+        else:
+            fpr, tpr, _ = operating_point_roc(drawn_labels, OperatingPoints(runs[:, drawn], points.settings))
+        values['auc'].append(auc(fpr, tpr))
+        for level in FPR_LEVELS:
+            values[f'tpr_at_fpr_{level}'].append(tpr_at_fpr(fpr, tpr, level, None))
+        values['recall'].append(decisions[resample_members].mean())
+        values['specificity'].append(1 - decisions[resample_non_members].mean())
+    low, high = RESULT_RANGE_PERCENTILES
+    return {f'{name}_{side}': float(np.percentile(values[name], percentile))
+            for name in names for side, percentile in (('low', low), ('high', high))}
 
 
 # TODO: Let each attack adapt its queries to the defender's training augmentations, to test how far it gains from them.
@@ -211,6 +289,8 @@ class BaseMIA(Loggable):
         whose name and threshold (None for the attack's own decisions) are recorded.
         ``operating_points``, the decisions of several runs of the attack, give the ROC instead of the scores, and so
         the AUC, the TPR at fixed FPRs and the membership advantage, overall and per group (operating_point_roc).
+        A TPR at an FPR below the attack's lowest one is None (lowest_fpr), and the main metrics get a 90% range
+        (metric_ranges).
         """
         if decisions is None:
             raise ValueError('compute_stats needs membership decisions: evaluate() makes them with the decision rule.')
@@ -238,8 +318,16 @@ class BaseMIA(Loggable):
             runs = OperatingPoints(np.asarray(operating_points.decisions)[:, mask], operating_points.settings)
             return operating_point_roc(audit_labels[mask], runs)
 
+        def floor(mask: Optional[np.ndarray] = None) -> Optional[float]:
+            """Return the lowest false-positive rate of the samples in the mask, or of all of them (lowest_fpr)."""
+            mask = np.ones(len(audit_labels), dtype=bool) if mask is None else mask
+            runs = (None if operating_points is None
+                    else OperatingPoints(np.asarray(operating_points.decisions)[:, mask], operating_points.settings))
+            return lowest_fpr(audit_labels[mask], scores[mask], runs)
+
         fpr, tpr, thresholds = curve()
         auc_score = auc(fpr, tpr)
+        lowest = floor()
         decisions = np.asarray(decisions).reshape(-1)
         assert decisions.shape == audit_labels.shape, f"Unexpected shape for decisions: {decisions.shape}, expected {audit_labels.shape}"
         if not np.all(np.isin(decisions, [0, 1])):
@@ -261,10 +349,13 @@ class BaseMIA(Loggable):
         recall = safe_div(tp, tp + fn)
         specificity = safe_div(tn, tn + fp)
         f1 = safe_div(2 * precision * recall, precision + recall)
-        tpr_at_fpr = {
-            str(target): float(np.max(tpr[fpr <= target])) if np.any(fpr <= target) else 0.0
-            for target in (0.001, 0.01, 0.1)
-        }
+        tpr_at = {str(level): tpr_at_fpr(fpr, tpr, level, lowest) for level in FPR_LEVELS}
+        n_non_members = int((audit_labels == 0).sum())
+        reliable = {str(level): reliable_tpr(n_non_members, level) for level in FPR_LEVELS}
+        ranges = metric_ranges(audit_labels, scores, decisions, operating_points)
+        # No range around a TPR that the attack does not reach.
+        ranges.update({f'tpr_at_fpr_{level}_{side}': None for level, value in tpr_at.items() if value is None
+                       for side in ('low', 'high')})
         per_sample = [
             {
                 'dataset_id': sample_id,
@@ -319,12 +410,10 @@ class BaseMIA(Loggable):
             }
             if len(np.unique(group_labels)) == 2:
                 group_fpr, group_tpr, _ = curve(mask)
+                group_lowest = floor(mask)
                 output['auc'] = float(auc(group_fpr, group_tpr))
-                for target in (0.001, 0.01, 0.1):
-                    output[f'tpr_at_fpr_{target}'] = (
-                        float(np.max(group_tpr[group_fpr <= target]))
-                        if np.any(group_fpr <= target) else 0.0
-                    )
+                for level in FPR_LEVELS:
+                    output[f'tpr_at_fpr_{level}'] = tpr_at_fpr(group_fpr, group_tpr, level, group_lowest)
             else:
                 output.update({'auc': None, 'tpr_at_fpr_0.001': None,
                                'tpr_at_fpr_0.01': None, 'tpr_at_fpr_0.1': None})
@@ -338,7 +427,7 @@ class BaseMIA(Loggable):
         valid_class_tpr = {
             target: [item[f'tpr_at_fpr_{target}'] for item in per_class.values()
                      if item[f'tpr_at_fpr_{target}'] is not None]
-            for target in (0.001, 0.01, 0.1)
+            for target in FPR_LEVELS
         }
         by_model_correctness = {
             'correct': group_stats(model_correctness),
@@ -348,23 +437,39 @@ class BaseMIA(Loggable):
         worst_auc_class = (max(valid_auc_classes, key=lambda label: per_class[label]['auc'])
                            if valid_auc_classes else None)
         results = {'auc': auc_score,
+                'auc_low': ranges['auc_low'],
+                'auc_high': ranges['auc_high'],
                 'attack_accuracy': attack_accuracy,
                 'balanced_accuracy': float((recall + specificity) / 2),
                 'precision': precision,
                 'recall': recall,
+                'recall_low': ranges['recall_low'],
+                'recall_high': ranges['recall_high'],
                 'f1': f1,
                 'specificity': specificity,
+                'specificity_low': ranges['specificity_low'],
+                'specificity_high': ranges['specificity_high'],
                 'membership_advantage': float(np.max(tpr - fpr)),
-                'tpr_at_fpr_0.001': tpr_at_fpr['0.001'],
-                'tpr_at_fpr_0.01': tpr_at_fpr['0.01'],
-                'tpr_at_fpr_0.1': tpr_at_fpr['0.1'],
+                'lowest_fpr': lowest,
+                'tpr_at_fpr_0.001': tpr_at['0.001'],
+                'tpr_at_fpr_0.001_low': ranges['tpr_at_fpr_0.001_low'],
+                'tpr_at_fpr_0.001_high': ranges['tpr_at_fpr_0.001_high'],
+                'tpr_at_fpr_0.001_reliable': reliable['0.001'],
+                'tpr_at_fpr_0.01': tpr_at['0.01'],
+                'tpr_at_fpr_0.01_low': ranges['tpr_at_fpr_0.01_low'],
+                'tpr_at_fpr_0.01_high': ranges['tpr_at_fpr_0.01_high'],
+                'tpr_at_fpr_0.01_reliable': reliable['0.01'],
+                'tpr_at_fpr_0.1': tpr_at['0.1'],
+                'tpr_at_fpr_0.1_low': ranges['tpr_at_fpr_0.1_low'],
+                'tpr_at_fpr_0.1_high': ranges['tpr_at_fpr_0.1_high'],
+                'tpr_at_fpr_0.1_reliable': reliable['0.1'],
                 'true_positives': tp,
                 'true_negatives': tn,
                 'false_positives': fp,
                 'false_negatives': fn,
                 'n_audit_samples': int(len(audit_labels)),
                 'n_members': int(audit_labels.sum()),
-                'n_non_members': int((audit_labels == 0).sum()),
+                'n_non_members': n_non_members,
                 'recovered_member_count': tp,
                 'decision_source': decision_source,
                 'decision_threshold': decision_threshold,

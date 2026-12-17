@@ -18,10 +18,10 @@ exactly 1.0 for every sample more than about 8.3 standard deviations above the s
 sample above it when all the shadow models give the same distance. No threshold separates those samples. In a test on
 CIFAR-10, with a small CNN trained on 5,000 images (100% training and 66% test accuracy), 32 shadow models trained on
 10,000 other images, and 2,000 members and 2,000 non-members audited, 10.4% of members and 1.3% of non-members scored
-exactly 1.0. TPR at 0.1% and 1% FPR was then 0, against 0.6% and 8.9% with −log(1 − relScore), for about the same AUC
-(0.763 and 0.764). When all the shadow models give the same distance, 1e-30 is added to their standard deviation, as
-in the authors' code, so these samples score above all others, in the order of how far the target's distance exceeds
-theirs.
+exactly 1.0. No threshold on the relScore then reached 0.1% or 1% FPR, since those non-members tie at the top, while
+−log(1 − relScore) reached TPRs of 0.6% and 8.9% there, for about the same AUC (0.763 and 0.764). When all the
+shadow models give the same distance, 1e-30 is added to their standard deviation, as in the authors' code, so these
+samples score above all others, in the order of how far the target's distance exceeds theirs.
 
 The mode sets the fixed input:
 

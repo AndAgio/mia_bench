@@ -322,7 +322,8 @@ from src.utils.variables import (MMD_CODE_MIN_ACCURACY_GAP, MMD_REFERENCE_FRACTI
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TRAINING_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_VALIDATION_SPLIT,
                                  PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT,
-                                 SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO, SYNTHETIC_TRAIN_SHARE)
+                                 SAM_VARIANT_DEFAULTS, DP_SAT_PAPER_RHO, SYNTHETIC_TRAIN_SHARE,
+                                 RELIABLE_TPR_FALSE_POSITIVES, RESULT_RANGE_RESAMPLES, RESULT_RANGE_PERCENTILES)
 
 
 def module_constant(path, name):
@@ -599,9 +600,28 @@ for name, prefixes in METHOD_OPTIONS.items():
 RESULT_METRICS = {
     'The attack, whatever the decision rule': {
         'auc': 'Area under the ROC curve of the scores on the auditing samples.',
-        'tpr_at_fpr_0.001': 'Highest true-positive rate at a false-positive rate of at most 0.1%, on the ROC curve.',
+        'auc_low': 'Lower end of the AUC\'s 90% range, from resampling the auditing samples (see 90% ranges below).',
+        'auc_high': 'Its upper end.',
+        'lowest_fpr': ('Lowest false-positive rate at which the attack flags any sample: that of the samples with the '
+                       'highest score or, for OSLO, of its run that flags the fewest non-members. Unset when no run '
+                       'flags a sample.'),
+        'tpr_at_fpr_0.001': ('Highest true-positive rate at a false-positive rate of at most 0.1%, on the ROC curve; '
+                             'unset when `lowest_fpr` is above 0.1%.'),
+        'tpr_at_fpr_0.001_low': 'Lower end of its 90% range; unset with the TPR.',
+        'tpr_at_fpr_0.001_high': 'Its upper end.',
+        'tpr_at_fpr_0.001_reliable': (f'Whether 0.1% of the audited non-members is at least '
+                                      f'{RELIABLE_TPR_FALSE_POSITIVES} of them; if not, read the TPR as a rough '
+                                      f'indication.'),
         'tpr_at_fpr_0.01': 'The same at most 1%.',
+        'tpr_at_fpr_0.01_low': 'Lower end of its 90% range.',
+        'tpr_at_fpr_0.01_high': 'Its upper end.',
+        'tpr_at_fpr_0.01_reliable': (f'Whether 1% of the audited non-members is at least '
+                                     f'{RELIABLE_TPR_FALSE_POSITIVES} of them.'),
         'tpr_at_fpr_0.1': 'The same at most 10%.',
+        'tpr_at_fpr_0.1_low': 'Lower end of its 90% range.',
+        'tpr_at_fpr_0.1_high': 'Its upper end.',
+        'tpr_at_fpr_0.1_reliable': (f'Whether 10% of the audited non-members is at least '
+                                    f'{RELIABLE_TPR_FALSE_POSITIVES} of them.'),
         'membership_advantage': 'Highest TPR - FPR over all thresholds of the ROC curve.',
         'tpr': 'The ROC curve: its true-positive rates.',
         'fpr': 'Its false-positive rates.',
@@ -612,8 +632,12 @@ RESULT_METRICS = {
         'balanced_accuracy': 'Mean of the recall and the specificity.',
         'precision': 'Share of the samples decided members that are members.',
         'recall': 'Share of the members decided members (the true-positive rate).',
+        'recall_low': 'Lower end of the recall\'s 90% range.',
+        'recall_high': 'Its upper end.',
         'f1': 'Harmonic mean of the precision and the recall.',
         'specificity': 'Share of the non-members decided non-members (the true-negative rate).',
+        'specificity_low': 'Lower end of the specificity\'s 90% range.',
+        'specificity_high': 'Its upper end.',
         'true_positives': 'Members decided members.',
         'true_negatives': 'Non-members decided non-members.',
         'false_positives': 'Non-members decided members.',
@@ -644,7 +668,7 @@ RESULT_METRICS = {
         'worst_class_auc': 'Highest class AUC: the class the attack exposes most.',
         'best_class_auc': 'Lowest class AUC.',
         'worst_class_auc_label': 'The class with the highest AUC.',
-        'worst_class_tpr_at_fpr_0.001': 'Highest class TPR at an FPR of at most 0.1%.',
+        'worst_class_tpr_at_fpr_0.001': 'Highest class TPR at an FPR of at most 0.1%, over the classes that reach it.',
         'worst_class_tpr_at_fpr_0.01': 'The same at most 1%.',
         'worst_class_tpr_at_fpr_0.1': 'The same at most 10%.',
         'by_model_correctness': ('The same metrics for the samples that the defended target classifies correctly '
@@ -797,9 +821,10 @@ myst_substitutions.update({
     'id_choices': ', '.join(f'`{name}`' for name in dict_keys(summarize_module, 'ID_FIELDS')),
 })
 # The default auditing samples and the false positives each low FPR allows them (docs/guide/results.md, whose rule of
-# thumb asks for 10: the page says that the default meets it at 1% FPR and not at 0.1%).
+# thumb asks for RELIABLE_TPR_FALSE_POSITIVES: the page says that the default meets it at 1% FPR and not at 0.1%).
 default_non_members = round(cli_default('n_auditing_samples') * (1 - cli_default('audit_in_perc')))
-assert default_non_members * 0.01 >= 10 > default_non_members * 0.001, 'update docs/guide/results.md, Metrics'
+assert (default_non_members * 0.01 >= RELIABLE_TPR_FALSE_POSITIVES > default_non_members * 0.001), \
+    'update docs/guide/results.md, Metrics'
 CIFAR10_IMAGES = 60_000  # the training and test sets together, which the library splits itself
 
 
@@ -840,7 +865,14 @@ myst_substitutions.update({
     'calibration_fpr_low': f'{calibration_low:.1%}',
     'calibration_fpr_high': f'{calibration_high:.1%}',
     'calibration_specificity': f"{1 - cli_default('calibration_fpr'):g}",
+    'reliable_false_positives': f'{RELIABLE_TPR_FALSE_POSITIVES}',
+    'reliable_non_members_at_1': f'{RELIABLE_TPR_FALSE_POSITIVES / 0.01:,.0f}',
+    'reliable_non_members_at_01': f'{RELIABLE_TPR_FALSE_POSITIVES / 0.001:,.0f}',
+    'range_resamples': f'{RESULT_RANGE_RESAMPLES:,}',
+    'range_low_percentile': f'{RESULT_RANGE_PERCENTILES[0]}th',
+    'range_high_percentile': f'{RESULT_RANGE_PERCENTILES[1]}th',
 })
+assert RESULT_RANGE_PERCENTILES[1] - RESULT_RANGE_PERCENTILES[0] == 90, 'the docs call the ranges 90% ranges'
 
 
 def target_answer_attacks() -> str:

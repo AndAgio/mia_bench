@@ -44,8 +44,9 @@ every shadow model is an out-model; the paper's offline attack uses 16, with `--
 Every decision rule gives the attack's own decisions, since its scores are its decisions. No threshold on scores of 0
 or 1 reaches a set false-positive rate, so the calibrated rule keeps them and scores no calibration samples (see
 [Decision rules](decision_rules.md)). For the same reason, the AUC is the balanced accuracy, and the attack has a
-single operating point: its TPR at 0.1%, 1% and 10% FPR is reported as 0 unless its own false-positive rate is that
-low, which the paper notes too (Sec. 4). α (online) and γ (offline) move the operating point, but not that far: in the
+single operating point: its TPR at 0.1%, 1% and 10% FPR is unset unless its own false-positive rate, `lowest_fpr`,
+is that low (see [Results](../guide/results.md#tprs-that-an-attack-does-not-reach)), which the paper notes too
+(Sec. 4). α (online) and γ (offline) move the operating point, but not that far: in the
 test below, the false-positive rate went from 42% (α = 0.5) to 27% (α = 32) online, and from 38% (γ = 5) to 23%
 (γ = 0) offline. To compare YOQO with another attack, read the other attack's TPR at YOQO's false-positive rate from
 its ROC curve, which its results store, or compare their balanced accuracies.

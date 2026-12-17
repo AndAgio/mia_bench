@@ -95,7 +95,10 @@ decisions, and its false- and true-positive rates are one point. The ROC joins t
 (0, 0) to (1, 1): any point on a line between two runs is reached by choosing one of the two at random for each
 sample. A run with a higher false-positive rate and no more members found than another is left out. The AUC, TPR at
 1% FPR and the other curve metrics come from this ROC, and are the same under every rule, so they compare with those
-of attacks with graded scores. The paper reports no AUC; this one is the library's.
+of attacks with graded scores. The paper reports no AUC; this one is the library's. Below the false-positive rate of
+the run that flags the fewest non-members, `lowest_fpr`, the TPR is unset (see
+[Results](../guide/results.md#tprs-that-an-attack-does-not-reach)): in the test below, every τ called at least 0.2%
+of the non-members members, so the TPR at 0.1% FPR is unset.
 
 The list has {{oslo_tau_count}} values, from {{oslo_tau_min}} to {{oslo_tau_max}}: steps of 1, 2 and 5 in τ near 0
 and in 1 − τ near 1, so that both ends of the curve have points. Where they matter depends on how confident the

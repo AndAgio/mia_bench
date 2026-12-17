@@ -26,6 +26,16 @@ PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT = 0.25
 # How membership decisions are made from an attack's scores (see src/mia/helpers/decision_rules.py).
 DECISION_RULES = ('attack', 'calibrated', 'oracle')
 
+# The 90% range of a result's AUC, TPRs, recall and specificity (metric_ranges in src/mia/attacks/base_mia.py): the
+# auditing samples are resampled this many times with this seed, and the range runs between these two percentiles.
+# The seed is fixed so that attacks audited on the same samples are resampled the same way.
+RESULT_RANGE_RESAMPLES = 1000
+RESULT_RANGE_SEED = 0
+RESULT_RANGE_PERCENTILES = (5, 95)
+# A TPR at a fixed false-positive rate counts as reliable when that rate allows at least this many false positives
+# among the audited non-members (docs/guide/results.md, "How many samples the low-FPR metrics need").
+RELIABLE_TPR_FALSE_POSITIVES = 10
+
 # Fraction of the defender val split that AdvReg uses as its reference set D' (the rest selects the best checkpoint).
 ADV_REG_REFERENCE_FRACTION_OF_VAL_SPLIT = 0.5
 # Fraction of the defender val split that MMD uses as its reference non-members (the rest selects the best checkpoint).

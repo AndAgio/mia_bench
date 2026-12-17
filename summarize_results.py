@@ -229,6 +229,23 @@ def value(row: dict, name: str) -> str:
     return '-' if item is None else str(item)
 
 
+def ranged(row: dict, name: str) -> str:
+    """Return a metric with its 90% range when the result records one, e.g. "0.8260 (90%: 0.8011-0.8502)"."""
+    low, high = row.get(f'{name}_low'), row.get(f'{name}_high')
+    if low is None or high is None:
+        return value(row, name)
+    return f'{value(row, name)} (90%: {low:.4f}-{high:.4f})'
+
+
+def tpr_text(row: dict, level: str) -> str:
+    """Return the TPR at a false-positive rate with its range, "unreachable" when the attack's lowest false-positive
+    rate is above it, and "rough" when that rate allows too few false positives among the non-members."""
+    name = f'tpr_at_fpr_{level}'
+    if row.get(name) is None and row.get('lowest_fpr') is not None:
+        return f"unreachable (lowest FPR {row['lowest_fpr']:.4f})"
+    return ranged(row, name) + (', rough' if row.get(f'{name}_reliable') is False else '')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description='Summarize a mia_bench results.json file or its containing directory.')
@@ -264,13 +281,13 @@ def main() -> None:
     for index, row in enumerate(rows, 1):
         params = row.get('__params__', {})
         print(f'Result {index}' + (f' ({params})' if params else ''))
-        print(f"  AUC: {value(row, 'auc')} | model accuracy: {value(row, 'model_accuracy')} | "
+        print(f"  AUC: {ranged(row, 'auc')} | model accuracy: {value(row, 'model_accuracy')} | "
               f"attack accuracy: {value(row, 'attack_accuracy')}")
+        print(f"  TPR@0.1%FPR: {tpr_text(row, '0.001')} | TPR@1%FPR: {tpr_text(row, '0.01')}")
         print(f"  balanced accuracy: {value(row, 'balanced_accuracy')} | "
               f"precision/recall/F1: {value(row, 'precision')}/{value(row, 'recall')}/{value(row, 'f1')}")
         print(f"  TP/TN/FP/FN: {value(row, 'true_positives')}/{value(row, 'true_negatives')}/"
-              f"{value(row, 'false_positives')}/{value(row, 'false_negatives')} | "
-              f"TPR@1%FPR: {value(row, 'tpr_at_fpr_0.01')}")
+              f"{value(row, 'false_positives')}/{value(row, 'false_negatives')}")
         print(f"  train/test accuracy: {value(row, 'model_train_accuracy')}/"
               f"{value(row, 'model_test_accuracy')} | generalization gap: "
               f"{value(row, 'accuracy_generalization_gap')}")
