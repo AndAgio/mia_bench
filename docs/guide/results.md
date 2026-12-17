@@ -58,12 +58,39 @@ predictions = pd.read_json('outs/experiments/<experiment key>/results/membership
 ## Metrics
 
 AUC, TPR at a fixed FPR and the membership advantage come from the scores alone. The decision metrics depend on the
-decision rule. With the default {{n_auditing_samples}} auditing samples, {{default_non_members}} of them non-members,
-the false-positive rate moves in steps of {{default_fpr_step}}, so the TPR at 0.1% FPR counts only the thresholds
-with no false positive at all; more auditing samples (`--n_auditing_samples`) make the low-FPR metrics finer.
+decision rule.
 
 ```{include} ../_generated/result_metrics.md
 ```
+
+### How many samples the low-FPR metrics need
+
+A TPR at a low FPR rests on the few non-members with the highest scores. With the default {{n_auditing_samples}}
+auditing samples, {{default_non_members}} of them non-members, each non-member above a threshold adds
+{{default_fpr_step}} to the false-positive rate: the TPR at 1% FPR allows {{default_fp_at_1}} false positives, and the
+TPR at 0.1% FPR only {{default_fp_at_01}}. A few non-members more or less above a threshold, by the luck of the draw,
+then move that TPR a lot.
+
+As a rule of thumb, trust a TPR at a false-positive rate when that rate allows at least 10 false positives among the
+audited non-members, that is with at least 10 / FPR non-members: 1,000 for 1% FPR, 10,000 for 0.1%. The defaults
+meet it at 1% FPR and not at 0.1%, so read the TPR at 0.1% FPR as a rough indication. For example, in a test of
+[OSLO](../attacks/oslo.md) on CIFAR-10 with a ResNet18 target and 1,000 members and 1,000 non-members audited,
+resampling these samples showed that another draw of the same size could have given a TPR at 1% FPR anywhere between
+0.13 and 0.24, and a TPR at 0.1% FPR between 0 and 0.13 (90% of the resamples). Attacks compared on the same auditing
+samples (the same `--seed`) face the same draw, and averaging several seeds (below) narrows the range.
+
+More auditing samples (`--n_auditing_samples`) make the low-FPR metrics more reliable, within three limits:
+
+- The non-members come from the defender's test set, {{defender_test_share}} of the defender's share of the dataset
+  ({{defender_data_share}} by default): for CIFAR-10's 60,000 images, {{cifar10_non_member_pool}} non-members, and
+  fewer for smaller datasets. A run that asks for more stops with an error.
+- Each auditing sample costs the attack's queries, so the label-only attacks that query the target many times per
+  sample take longer in proportion.
+- The online attacks put each auditing sample in half of their shadow datasets, so that a large auditing set takes up
+  a large part of them on a small dataset.
+
+The calibrated decision rule has the same limit on its calibration samples (see
+[Decision rules](../attacks/decision_rules.md#how-close-the-calibrated-rule-gets-to-its-false-positive-rate)).
 
 ## Printing and aggregating results
 

@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="Share of the whole dataset given to the defender, which splits it into its training, validation and test sets (see PERCENTAGE_OF_DATA_TO_USE_FOR_*_SPLIT in src/utils/variables.py). With --attacker_data_split_perc, at most 1 in total: any rest is left unused, with a warning",)
         parser.add_argument("--attacker_data_split_perc", type=float, default=0.5,
                                 help="Share of the whole dataset given to the attacker, for its shadow datasets. With --defender_data_split_perc, at most 1 in total: any rest is left unused, with a warning",)
-        parser.add_argument('--n_auditing_samples', type=int, default=1000,
+        parser.add_argument('--n_auditing_samples', type=int, default=2000,
                                 help="Number of samples whose membership the attack infers: members from the "
                                      "target's training set and non-members from the defender's test set")
         parser.add_argument('--audit_in_perc', type=float, default=0.5,
@@ -128,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      "oracle: the threshold maximizing TPR - FPR on the auditing labels, the "
                                      "strongest attacker a defender may face. Several rules give one result each, "
                                      "from the same scores")
-        parser.add_argument('--calibration_fpr', type=float, default=0.1,
+        parser.add_argument('--calibration_fpr', type=float, default=0.01,
                                 help='False-positive rate that the calibrated decision rule allows on the calibration samples')
         parser.add_argument('--seed', type=int, default=12345,
                                 help="Random seed of the data split, of the auditing, calibration and shadow samples, "

@@ -64,6 +64,23 @@ samples it calls members: each rule sets τ in its own way and decides with each
 its ROC joins the runs at every τ (see [OSLO](oslo.md)). Scores with few distinct values, such as noise robustness's
 counts, also put the calibrated rule's actual false-positive rate near the target rather than on it.
 
+## How close the calibrated rule gets to its false-positive rate
+
+The threshold comes from one draw of non-members, the calibration samples, and the false-positive rate is then
+measured on another, the audited non-members. With the defaults, {{calibration_fp_allowed}} of the
+{{n_calibration_samples}} calibration samples score above the threshold, and the false-positive rate that the decisions
+reach on the {{default_non_members}} audited non-members lands between {{calibration_fpr_low}} and
+{{calibration_fpr_high}} in 90% of draws, for any attack whose scores do not tie, since only the order of the scores
+counts. Each result records the rate reached as 1 − `specificity`. More calibration samples
+narrow the range; the [rule of thumb](../guide/results.md#how-many-samples-the-low-fpr-metrics-need) for the audited
+non-members, at least 10 false positives allowed, applies to them too.
+
+Accuracy looks low at a low false-positive rate. When half the audited samples are members, accuracy is
+(TPR + 1 − FPR) / 2, so at a false-positive rate of {{calibration_fpr}} it is about
+(TPR + {{calibration_specificity}}) / 2: an attack that finds 40% of the members scores about 0.70. Papers often
+report accuracy at their own threshold, at a much higher false-positive rate, where an attack that is weak at low
+false-positive rates can score higher; compare accuracies only at the same false-positive rate.
+
 ## What the calibrated rule costs
 
 The calibration samples are scored as the audited samples are, so they cost the same queries per sample. Their

@@ -254,7 +254,7 @@ class EvaluationHashTest(unittest.TestCase):
         self.assertEqual(calibration['defender'], base['defender'])
         self.assertNotEqual(calibration['attacker'], base['attacker'])
         # The decision rule acts after the attack: the shadow models are reused, the results are not.
-        for argv in (('--decision_rule', 'oracle'), ('--calibration_fpr', '0.01')):
+        for argv in (('--decision_rule', 'oracle'), ('--calibration_fpr', '0.05')):
             with self.subTest(argv=argv):
                 rule = hashes(*argv)
                 self.assertEqual(rule['attacker'], base['attacker'])

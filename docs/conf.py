@@ -5,6 +5,7 @@ Build it from the repository root with:
     sphinx-build -W --keep-going -b html docs docs/_build/html
 """
 import ast
+import math
 import pathlib
 import re
 import shutil
@@ -795,11 +796,51 @@ myst_substitutions.update({
     'aggregated_metrics': ', '.join(f'`{name}`' for name in module_constant(summarize_module, 'AGGREGATE_METRICS')),
     'id_choices': ', '.join(f'`{name}`' for name in dict_keys(summarize_module, 'ID_FIELDS')),
 })
-# The FPR step of the default auditing samples. The page says that the TPR at 0.1% FPR then allows no false positive.
+# The default auditing samples and the false positives each low FPR allows them (docs/guide/results.md, whose rule of
+# thumb asks for 10: the page says that the default meets it at 1% FPR and not at 0.1%).
 default_non_members = round(cli_default('n_auditing_samples') * (1 - cli_default('audit_in_perc')))
-assert 1 / default_non_members > 0.001, 'update the Metrics section of docs/guide/results.md: the FPR step is finer'
-myst_substitutions.update({'default_non_members': f'{default_non_members:,}',
-                           'default_fpr_step': f'{1 / default_non_members:.1%}'})
+assert default_non_members * 0.01 >= 10 > default_non_members * 0.001, 'update docs/guide/results.md, Metrics'
+CIFAR10_IMAGES = 60_000  # the training and test sets together, which the library splits itself
+
+
+def calibrated_fpr_range(n_calibration, n_non_members, fpr):
+    """Return the 5th and 95th percentiles of the false-positive rate that the calibrated rule reaches on the audited
+    non-members, its threshold set on the calibration samples (calibrated_threshold), for scores that do not tie.
+
+    Only the order of the scores counts: the share of non-members above the (allowed + 1)-th highest of the
+    calibration scores follows Beta(allowed + 1, n_calibration - allowed), so the count of audited non-members above
+    it is beta-binomial.
+    """
+    allowed = math.floor(fpr * n_calibration + 1e-9)
+    a, b = allowed + 1, n_calibration - allowed
+    log_beta = math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
+    cdf, low = 0.0, None
+    for k in range(n_non_members + 1):
+        cdf += math.exp(math.lgamma(n_non_members + 1) - math.lgamma(k + 1) - math.lgamma(n_non_members - k + 1)
+                        + math.lgamma(k + a) + math.lgamma(n_non_members - k + b)
+                        - math.lgamma(n_non_members + a + b) - log_beta)
+        if low is None and cdf >= 0.05:
+            low = k
+        if cdf >= 0.95:
+            return low / n_non_members, k / n_non_members
+    return low / n_non_members, 1.0
+
+
+calibration_low, calibration_high = calibrated_fpr_range(cli_default('n_calibration_samples'), default_non_members,
+                                                         cli_default('calibration_fpr'))
+myst_substitutions.update({
+    'default_non_members': f'{default_non_members:,}',
+    'default_fpr_step': f'{1 / default_non_members:.1%}',
+    'default_fp_at_1': f'{default_non_members * 0.01:g}',
+    'default_fp_at_01': f'{default_non_members * 0.001:g}',
+    'cifar10_non_member_pool': f"{CIFAR10_IMAGES * cli_default('defender_data_split_perc')
+                                   * PERCENTAGE_OF_DATA_TO_USE_FOR_TEST_SPLIT:,.0f}",
+    'calibration_fp_allowed': f"{math.floor(cli_default('calibration_fpr') * cli_default('n_calibration_samples')
+                                            + 1e-9)}",
+    'calibration_fpr_low': f'{calibration_low:.1%}',
+    'calibration_fpr_high': f'{calibration_high:.1%}',
+    'calibration_specificity': f"{1 - cli_default('calibration_fpr'):g}",
+})
 
 
 def target_answer_attacks() -> str:
