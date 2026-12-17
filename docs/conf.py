@@ -636,7 +636,8 @@ RESULT_METRICS = {
         'tpr_at_fpr_0.1_reliable': (f'Whether 10% of the audited non-members is at least '
                                     f'{RELIABLE_TPR_FALSE_POSITIVES} of them.'),
         'membership_advantage': 'Highest TPR - FPR over all thresholds of the ROC curve.',
-        'tpr': 'The ROC curve: its true-positive rates.',
+        'tpr': ('The ROC curve: its true-positive rates, at every distinct score (for OSLO and YOQO, at every run '
+                'that no other beats).'),
         'fpr': 'Its false-positive rates.',
         'roc': ('Its score thresholds; for OSLO and YOQO, the τ, α or γ of each point, null at (0, 0) and '
                 '(1, 1).'),

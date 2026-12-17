@@ -21,9 +21,9 @@ CODE_OFFLINE_SCALE = 6.0
 # The values of the paper's knob, alpha online and gamma offline, at which the auditing samples are searched for and
 # queried: one point of YOQO's ROC each, among which the calibrated and oracle rules choose. They include the paper's
 # 2 and 5. In a test on CIFAR-10 with a ResNet18 target, alpha moved the false-positive rate from 63% (0.1) down to
-# 48% (64), where it stopped falling up to 1e6: 10,000 stands for that limit, in which only the out-models count.
+# 48% (64), where it stopped falling up to 1e6: 1,000 stands for that limit, in which only the out-models count.
 # Gamma moved it from 43% (0, its lowest) up to 73% (100), the rate of the unperturbed sample. Each value is a search.
-KNOB_GRID = {'online': ('alpha', (0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 10000.0)),
+KNOB_GRID = {'online': ('alpha', (0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 1000.0)),
              'offline': ('gamma', (0.0, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0, 100.0))}
 
 

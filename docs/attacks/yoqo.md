@@ -62,7 +62,7 @@ The knob does not reach low false-positive rates. In a test on CIFAR-10, with a 
 library's defaults and 1,000 members and 1,000 non-members audited:
 
 - Online, α moved the false-positive rate from 63% (α = 0.1) down to 48% (α = 64). No larger α went lower, up to
-  1,000,000: there the in-models no longer count, the limit that the grid's 10,000 stands for.
+  1,000,000: there the in-models no longer count, the limit that the grid's 1,000 stands for.
 - Offline, γ moved it from 43% (γ = 0, its lowest) up to 73% (γ = 100). A larger γ keeps the query at the sample,
   which the target labels correctly for 73.5% of the non-members.
 - The TPRs at 0.1%, 1% and 10% FPR were all unset (see

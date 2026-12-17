@@ -149,6 +149,14 @@ class LowestFprTests(unittest.TestCase):
         # A score attack whose top score is a non-member reaches FPR 0.25 with TPR 0: a TPR of 0, not unreachable.
         self.assertEqual(tpr_at_fpr(np.array([0, .25, .25, 1]), np.array([0, 0, .5, 1]), 0.1, 0.0), 0.0)
 
+    def test_the_tpr_reads_every_threshold(self):
+        # Three scores, each shared by one member and one non-member, then members and non-members apart. The second
+        # point, at FPR 10%, lies on the line between its neighbours, which roc_curve drops by default.
+        labels = np.r_[np.ones(20, dtype=int), np.zeros(20, dtype=int)]
+        scores = np.r_[[10., 9., 8.], np.arange(-17., 0.), [10., 9., 8.], np.arange(-100., -83.)]
+        results = BaseMIA.compute_stats(fake_attack(labels), scores, decisions=(scores >= 9).astype(int))
+        self.assertEqual(results['tpr_at_fpr_0.1'], 0.1)
+
     def test_yoqo_like_decisions_reach_no_low_fpr(self):
         labels = np.array([1, 1, 1, 1, 0, 0, 0, 0])
         scores = np.array([1, 1, 1, 0, 1, 1, 0, 0])

@@ -118,7 +118,7 @@ def metric_ranges(labels: np.ndarray, scores: np.ndarray, decisions: np.ndarray,
     for resample_members, resample_non_members in zip(drawn_members, drawn_non_members):
         drawn = np.r_[resample_members, resample_non_members]
         if points is None:
-            fpr, tpr, _ = roc_curve(drawn_labels, scores[drawn])
+            fpr, tpr, _ = roc_curve(drawn_labels, scores[drawn], drop_intermediate=False)
         else:
             fpr, tpr, _ = operating_point_roc(drawn_labels, OperatingPoints(runs[:, drawn], points.settings))
         values['auc'].append(auc(fpr, tpr))
@@ -315,7 +315,9 @@ class BaseMIA(Loggable):
             """Return the ROC of the samples in the mask, or of all of them: from the scores, or from the runs."""
             mask = np.ones(len(audit_labels), dtype=bool) if mask is None else mask
             if operating_points is None:
-                return roc_curve(audit_labels[mask], scores[mask])
+                # Every threshold: by default, roc_curve drops the points on a straight line between two others, and
+                # the TPR at a fixed FPR, the highest among the points within it, could miss a dropped one.
+                return roc_curve(audit_labels[mask], scores[mask], drop_intermediate=False)
             runs = OperatingPoints(np.asarray(operating_points.decisions)[:, mask], operating_points.settings)
             return operating_point_roc(audit_labels[mask], runs)
 
