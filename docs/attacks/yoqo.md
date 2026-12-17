@@ -41,16 +41,6 @@ would take 16 models per audited sample. The shadow models here serve every samp
 attack still reached the paper's accuracy in the test below. Offline, no shadow dataset holds an audited sample, so
 every shadow model is an out-model; the paper's offline attack uses 16, with `--n_shadows 16`.
 
-Every decision rule gives the attack's own decisions, since its scores are its decisions. No threshold on scores of 0
-or 1 reaches a set false-positive rate, so the calibrated rule keeps them and scores no calibration samples (see
-[Decision rules](decision_rules.md)). For the same reason, the AUC is the balanced accuracy, and the attack has a
-single operating point: its TPR at 0.1%, 1% and 10% FPR is unset unless its own false-positive rate, `lowest_fpr`,
-is that low (see [Results](../guide/results.md#tprs-that-an-attack-does-not-reach)), which the paper notes too
-(Sec. 4). α (online) and γ (offline) move the operating point, but not that far: in the
-test below, the false-positive rate went from 42% (α = 0.5) to 27% (α = 32) online, and from 38% (γ = 5) to 23%
-(γ = 0) offline. To compare YOQO with another attack, read the other attack's TPR at YOQO's false-positive rate from
-its ROC curve, which its results store, or compare their balanced accuracies.
-
 In a test in the paper's main setting, the authors' CNN7 trained with their recipe on 2,500 CIFAR-10 images (100%
 training and 65% test accuracy), with 32 shadow models trained on 2,500 other images plus their half of the audited
 samples, and 250 members and 250 non-members audited, the online attack reached 81.2% accuracy and the offline
@@ -58,9 +48,49 @@ attack 77.8%. The paper reports 81.65% and 79.19% (Table 2). Calling every corre
 66.0% (the paper's 67.85%). Both attacks called about a third of the non-members members. With 32 out-models, the
 default, instead of the paper's 16, the offline attack reached 80.2%, and called 27% of the non-members members.
 
-The target answers one query per sample. The cost is the shadow models' training, then the search: each step runs
-every shadow model forward and backward on the queries. In the test above, the online search for the 500 queries took
-about 100 seconds on a laptop GPU.
+## ROC and AUC
+
+YOQO's scores are its decisions, 0 or 1, so a threshold on them gives a single point of an ROC. The paper varies its
+knob, α online and γ offline, to trade members found against non-members called members (Fig. 6). The library does
+the same: it runs the search at each of {{yoqo_grid_size}} values, α = {{yoqo_alpha_grid}} online and
+γ = {{yoqo_gamma_grid}} offline, and each value is a run with its own decisions, one point of the ROC. As for
+[OSLO](oslo.md)'s τ, the ROC joins the points with straight lines from (0, 0) to (1, 1), leaving out the runs that
+another beats, and the AUC, the TPR at a fixed FPR and the other curve metrics come from it, the same under every
+rule. The paper reports accuracy only; this AUC is the library's.
+
+The knob does not reach low false-positive rates. In a test on CIFAR-10, with a ResNet18 target trained with the
+library's defaults and 1,000 members and 1,000 non-members audited:
+
+- Online, α moved the false-positive rate from 63% (α = 0.1) down to 48% (α = 64). No larger α went lower, up to
+  1,000,000: there the in-models no longer count, the limit that the grid's 10,000 stands for.
+- Offline, γ moved it from 43% (γ = 0, its lowest) up to 73% (γ = 100). A larger γ keeps the query at the sample,
+  which the target labels correctly for 73.5% of the non-members.
+- The TPRs at 0.1%, 1% and 10% FPR were all unset (see
+  [Results](../guide/results.md#tprs-that-an-attack-does-not-reach)). At its lowest false-positive rate,
+  `tpr_at_lowest_fpr`, YOQO found 96% of the members at 48% online and 92% at 43% offline.
+- The curve's AUC was 0.748 online and 0.762 offline, against 0.726 and 0.706 for the single point at the paper's α
+  and γ. On the same samples, at 43% FPR, the loss attack found every member and online [LiRA](lira.md) 99.8%.
+
+The paper says that YOQO cannot adjust its true- and false-positive rates (Sec. 4), and OSLO's paper that it is
+ineffective at low false-positive rates (App. A.6). On the smaller target of the test above, the knob went lower,
+to 27% (α = 32) online and 23% (γ = 0) offline.
+
+The decision rules choose the value, each with its own query:
+
+- the attack rule, `--attacker_yoqo_alpha` or `--attacker_yoqo_gamma`: the paper's {{yoqo_alpha}} and {{yoqo_gamma}}
+  unless set, queried too when not in the grid;
+- the calibrated rule, the value of the grid that calls the most calibration samples members while calling at most
+  `--calibration_fpr` of them, or the fewest if none does, as OSLO sets τ;
+- the oracle rule, the value of the grid with the best TPR − FPR on the auditing samples.
+
+The target answers one query per sample and value. The queries at the values the rules decide with count in
+`target_model_queries_total`, the others, sent only for the ROC, in `target_model_queries_curve`. The calibrated rule
+searches the calibration samples at every value of the grid too, counted in `target_model_queries_calibration`.
+
+The cost is the shadow models' training, then the searches: each step runs every shadow model forward and backward
+on the queries, and each value of the knob is a search of its own, so the ROC multiplies the search's time by about
+{{yoqo_grid_size}}. In the test above, the online search for 500 queries at one value took about 100 seconds on a
+laptop GPU; in the ResNet18 test, about 16 minutes for 2,000 queries.
 
 ## Usage
 
@@ -68,8 +98,8 @@ about 100 seconds on a laptop GPU.
 python run.py --attacker_mode online_yoqo --dataset cifar10 --defender_mode none
 ```
 
-The scores are the decisions, 0 or 1, so every decision rule gives the paper's decisions (see
-[Decision rules](decision_rules.md)). The attack is {py:class}`~src.mia.attacks.label_only.yoqo.Yoqo`.
+Each decision rule decides at its own value of α or γ (above, and [Decision rules](decision_rules.md)); the attack
+rule's are the paper's. The attack is {py:class}`~src.mia.attacks.label_only.yoqo.Yoqo`.
 
 ## Parameters
 

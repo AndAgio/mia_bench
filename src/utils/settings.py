@@ -529,10 +529,12 @@ def build_parser() -> argparse.ArgumentParser:
         # YOQO MIA parameters
         parser.add_argument('--attacker_yoqo_alpha', type=float, default=2,
                                 help='Weight of the out-models\' loss in the online search for the query (alpha in '
-                                     'the paper\'s Eq. 4, which uses 2)')
+                                     'the paper\'s Eq. 4, which uses 2), for the attack decision rule; the ROC and '
+                                     'the other rules use the values of KNOB_GRID in yoqo.py')
         parser.add_argument('--attacker_yoqo_gamma', type=float, default=5,
                                 help='Weight of the distance to the sample in the offline search for the query (gamma '
-                                     'in the paper\'s Eq. 5, which uses 5)')
+                                     'in the paper\'s Eq. 5, which uses 5), for the attack decision rule; the ROC and '
+                                     'the other rules use the values of KNOB_GRID in yoqo.py')
         parser.add_argument('--attacker_yoqo_adv_opt_max_iter', type=int, default=None,
                                 help=f'Most iterations of the search for the query. Unset, the paper\'s: '
                                      f'{YOQO_PAPER_MAX_ITERATIONS["online"]} online and '

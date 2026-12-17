@@ -238,11 +238,13 @@ def ranged(row: dict, name: str) -> str:
 
 
 def tpr_text(row: dict, level: str) -> str:
-    """Return the TPR at a false-positive rate with its range, "unreachable" when the attack's lowest false-positive
-    rate is above it, and "rough" when that rate allows too few false positives among the non-members."""
+    """Return the TPR at a false-positive rate with its range; "unreachable" when the attack's lowest false-positive
+    rate is above it, with the TPR at that rate; "rough" when the rate allows too few false positives among the
+    non-members."""
     name = f'tpr_at_fpr_{level}'
     if row.get(name) is None and row.get('lowest_fpr') is not None:
-        return f"unreachable (lowest FPR {row['lowest_fpr']:.4f})"
+        return (f"unreachable (lowest FPR {row['lowest_fpr']:.4f}, TPR there "
+                f"{value(row, 'tpr_at_lowest_fpr')})")
     return ranged(row, name) + (', rough' if row.get(f'{name}_reliable') is False else '')
 
 

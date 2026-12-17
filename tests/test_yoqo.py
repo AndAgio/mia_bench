@@ -135,16 +135,35 @@ class YoqoTests(unittest.TestCase):
                     single, _ = yoqo_attack.search_queries(data, mask, torch.device('cpu'))
                 torch.testing.assert_close(batched, single, rtol=0, atol=1e-12)
 
-    def test_one_target_query_per_sample_and_the_scores_are_the_decisions(self):
+    def test_one_target_query_per_sample_and_value_and_the_scores_are_the_decisions(self):
         target = CountingModel(mlp(9))
         data = IndexedDataset(torch.utils.data.TensorDataset(torch.randn(6, 4, dtype=torch.float64),
                                                              torch.tensor([0, 1, 2, 0, 1, 2])))
         yoqo_attack = attack('offline', [mlp(5), mlp(6)], target=target, adv_opt_max_iter=5,
                              adv_opt_loss_threshold=0.1)
-        [output] = yoqo_attack.score(data, device='cpu')
-        self.assertEqual(target.queried, 6)
-        self.assertTrue(set(output.scores.tolist()) <= {0, 1})
-        np.testing.assert_array_equal(output.scores, output.decisions)
+        outputs = yoqo_attack.score(data, device='cpu')
+        grid = yoqo.KNOB_GRID['offline'][1]
+        self.assertIn(5.0, grid)
+        self.assertEqual([output.params['gamma'] for output in outputs], sorted(grid))
+        self.assertEqual(target.queried, 6 * len(grid))
+        for output in outputs:
+            self.assertTrue(set(output.scores.tolist()) <= {0, 1})
+            np.testing.assert_array_equal(output.scores, output.decisions)
+        # The attack rule's value joins the grid's when it is not among them.
+        self.assertEqual(attack('online', [], alpha=3.).queried_values(),
+                         sorted(set(yoqo.KNOB_GRID['online'][1]) | {3.}))
+
+    def test_each_value_searches_with_its_own_weight(self):
+        models = [mlp(seed) for seed in range(2)]
+        x0, y = torch.randn(3, 4, dtype=torch.float64), torch.tensor([0, 1, 2])
+        outside = torch.zeros(3, 2, dtype=torch.bool)
+        for mode, name in (('online', 'alpha'), ('offline', 'gamma')):
+            with self.subTest(mode=mode):
+                at_value = attack(mode, models, adv_opt_max_iter=3, adv_opt_loss_threshold=0.,
+                                  **{name: 2.}).search_batch(models, x0, y, outside, 7.)
+                configured = attack(mode, models, adv_opt_max_iter=3, adv_opt_loss_threshold=0.,
+                                    **{name: 7.}).search_batch(models, x0, y, outside)
+                torch.testing.assert_close(at_value, configured)
 
     def test_unset_search_settings_take_the_paper_s_for_the_mode(self):
         for mode, max_iter, threshold in (('online_yoqo', 30, 4 / 16), ('offline_yoqo', 35, 8 / 16)):
@@ -157,11 +176,50 @@ class YoqoTests(unittest.TestCase):
         configs = generate_configs_from_settings(settings).attacker.attack
         self.assertEqual((configs.adv_opt_max_iter, configs.adv_opt_loss_threshold), (7, 0.1))
 
-    def test_the_calibrated_rule_needs_no_calibration_samples(self):
+    def test_the_calibrated_rule_sets_the_knob_on_the_calibration_samples(self):
         instance = object.__new__(Yoqo)
         instance.evaluation_configs = SimpleNamespace(decision_rules=['calibrated'])
+        self.assertTrue(instance.needs_calibration())
+        instance.evaluation_configs = SimpleNamespace(decision_rules=['attack', 'oracle'])
         self.assertFalse(instance.needs_calibration())
+        grid = yoqo.KNOB_GRID['online'][1]
+        # Calibration samples called members at each value of alpha: fewer as alpha grows.
+        rates = dict(zip(grid, np.linspace(0.6, 0.004, len(grid))))
+        for fpr, expected in ((0.01, grid[-1]), (0.3, max((v for v in grid if rates[v] <= 0.3),
+                                                           key=lambda v: rates[v])), (0.001, grid[-1])):
+            with self.subTest(fpr=fpr):
+                instance = attack('online', [])
+                instance.evaluation_configs = SimpleNamespace(decision_rules=['calibrated'], calibration_fpr=fpr)
+                instance.calibration_manager = SimpleNamespace(get=lambda: list(range(500)))
+                answers = {v: (np.arange(500) < round(rates[v] * 500)).astype(np.int64) for v in grid}
+                with patch.object(Yoqo, 'answers', lambda self, dataset, values, device: answers):
+                    instance.score_calibration(device=torch.device('cpu'))
+                self.assertEqual(instance.calibrated_value, expected)
 
+    def test_rules_choose_a_value_and_the_other_queries_count_for_the_curve(self):
+        grid = yoqo.KNOB_GRID['offline'][1]
+        labels = np.array([1, 1, 1, 1, 0, 0, 0, 0])
+        # gamma 0 separates best; every other value calls every sample a member.
+        answers = {v: (labels if v == 0.0 else np.ones(8, dtype=np.int64)) for v in grid}
+        instance = attack('offline', [], gamma=5.)
+        recorded = []
+        instance.audit_manager = SimpleNamespace(
+            get_membership_labels=lambda: labels.tolist(),
+            get=lambda **kwargs: [(None, int(y), i, None) for i, y in enumerate(labels)])
+        instance.audit_scores = [yoqo.MembershipScores(a, a.copy(), {'gamma': v}) for v, a in answers.items()]
+        instance.evaluation_configs = SimpleNamespace(decision_rules=['attack', 'calibrated', 'oracle'],
+                                                      calibration_fpr=0.01)
+        instance.calibrated_value = 0.5
+        instance.reset_logger = lambda: None
+        instance.audit_class_labels, instance.audit_model_correctness = [0] * 8, [True] * 8
+        instance.results_manager = SimpleNamespace(add_results=lambda **kwargs: recorded.append(kwargs),
+                                                   set_result=lambda *args: None)
+        results = instance.evaluate()
+        self.assertEqual([r['decision_threshold'] for r in results], [5.0, 0.5, 0.0])
+        self.assertEqual(results[2]['true_positives'] + results[2]['true_negatives'], 8)
+        # The ROC is the same under every rule: from the runs at every value.
+        self.assertTrue(all(r['auc'] == 1.0 and r['roc'] == results[0]['roc'] for r in results))
+        self.assertEqual(instance.curve_queries, 8 * (len(grid) - 3))
 
 if __name__ == '__main__':
     unittest.main()

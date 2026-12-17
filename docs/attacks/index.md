@@ -27,9 +27,10 @@ these pairings.
 An attack with graded scores ranks the samples, and its AUC measures that ranking over every threshold. An attack
 whose scores are 0 or 1 gives decisions directly, so its AUC is only the mean of its true-positive and true-negative
 rates at those decisions, usually lower than the AUC of a graded attack that reaches the same point. Compare such an
-attack by the point it reaches, its TPR at its FPR, rather than by its AUC. [OSLO](oslo.md) is the exception: each of
-its {{oslo_tau_count}} values of τ is a run with its own decisions, and its ROC joins their points, so its AUC and
-TPR at a fixed FPR compare with those of graded attacks.
+attack by the point it reaches, its TPR at its FPR, rather than by its AUC. [OSLO](oslo.md) and [YOQO](yoqo.md) are
+the exceptions: each value of their knob, OSLO's {{oslo_tau_count}} values of τ and YOQO's {{yoqo_grid_size}} values of
+α or γ, is a run with its own decisions, and their ROC joins the runs' points, so their AUC and TPR at a fixed FPR
+compare with those of graded attacks.
 
 The `rmia_*` modes run Attack-R, not RMIA. `sba` and `uba` find the boundary with HopSkipJump, and the `_qeba` modes
 with QEBA.

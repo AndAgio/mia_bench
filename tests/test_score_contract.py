@@ -107,6 +107,7 @@ class OperatingPointRocTests(unittest.TestCase):
         self.assertAlmostEqual(results['membership_advantage'], 0.5)
         # The run that flags the fewest non-members flags a quarter of them: no run reaches an FPR of 10%.
         self.assertEqual(results['lowest_fpr'], 0.25)
+        self.assertEqual(results['tpr_at_lowest_fpr'], 0.5)
         self.assertIsNone(results['tpr_at_fpr_0.1'])
         self.assertIsNone(results['tpr_at_fpr_0.1_low'])
         self.assertEqual(results['roc'], [None, 0.9, 0.1, None])
@@ -153,6 +154,7 @@ class LowestFprTests(unittest.TestCase):
         scores = np.array([1, 1, 1, 0, 1, 1, 0, 0])
         results = BaseMIA.compute_stats(fake_attack(labels), scores.astype(float), decisions=scores)
         self.assertEqual(results['lowest_fpr'], 0.5)
+        self.assertEqual(results['tpr_at_lowest_fpr'], 0.75)
         for level in ('0.001', '0.01', '0.1'):
             self.assertIsNone(results[f'tpr_at_fpr_{level}'])
             self.assertIsNone(results['per_class']['0'][f'tpr_at_fpr_{level}'])

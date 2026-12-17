@@ -55,13 +55,13 @@ when an attack without a rule of its own is asked for `attack`. The results also
 | [Transfer](transfer.md) | The same, on the shadow model, as in the authors' code | `calibrated`: the paper suggests a threshold from shadow samples held out as non-members (Sec. 3.4) |
 | [Unsupervised boundary distance](uba.md) | The {{uba_quantile}} quantile of the distances of random inputs: random images, or random records on tabular data | `attack`. The paper covers images only, and the random records follow its random images |
 | [DHAttack](dh.md) | Images: the {{dh_synthetic_percentile}}th percentile of the scores of random images. Tabular data: none, the calibrated rule | Both: the paper's main threshold reaches a false-positive rate on a shadow model's non-members (Sec. 3.2), which the calibrated rule matches, and it adds the random images (Sec. 5.3) |
-| [YOQO](yoqo.md) | The scores are 0 or 1, so each score is the decision | Any: every rule gives these decisions |
+| [YOQO](yoqo.md) | Its own α (online) or γ (offline), the knob of its search, {{yoqo_alpha}} and {{yoqo_gamma}} as in the paper | `attack`: the paper fixes α and γ, and varies them only to show their effect (Fig. 6) |
 | [OSLO](oslo.md) | Its own τ, the validation models' confidence that ends the search for each query, {{oslo_threshold}} as in the paper | Both: the paper's main results fix τ (Table 7), and it suggests setting τ on known non-members for a false-positive rate (App. A.4.2), which the calibrated rule does |
 
-YOQO's scores of 0 or 1 cannot be cut at any false-positive rate, so the calibrated rule keeps its decisions, records
-`decision_source: "attack"`, and scores no calibration samples. OSLO's scores are 0 or 1 too, but its τ sets how many
-samples it calls members: each rule sets τ in its own way and decides with each audited sample's query at it, while
-its ROC joins the runs at every τ (see [OSLO](oslo.md)). Scores with few distinct values, such as noise robustness's
+OSLO's and YOQO's scores are 0 or 1, so no threshold on them reaches a set false-positive rate. Their knob, OSLO's τ
+and YOQO's α or γ, sets how many samples they call members instead: each rule sets the knob in its own way and decides
+with each audited sample's query at it, while the ROC joins the runs at every value of the knob (see [OSLO](oslo.md)
+and [YOQO](yoqo.md)). Scores with few distinct values, such as noise robustness's
 counts, also put the calibrated rule's actual false-positive rate near the target rather than on it.
 
 ## How close the calibrated rule gets to its false-positive rate

@@ -345,6 +345,14 @@ OSLO_DIVERSITY_SCALE = module_constant('src/mia/attacks/label_only/oslo.py', 'DI
 OSLO_KERNEL_SIZE = module_constant('src/mia/attacks/label_only/oslo.py', 'KERNEL_SIZE')
 OSLO_STEP_FACTOR = module_constant('src/mia/attacks/label_only/oslo.py', 'STEP_FACTOR')
 YOQO_CODE_OFFLINE_SCALE = module_constant('src/mia/attacks/label_only/yoqo.py', 'CODE_OFFLINE_SCALE')
+YOQO_KNOB_GRID = module_constant('src/mia/attacks/label_only/yoqo.py', 'KNOB_GRID')
+assert len({len(values) for _, values in YOQO_KNOB_GRID.values()}) == 1, 'docs/attacks/yoqo.md gives one grid size'
+
+
+def listed_values(values) -> str:
+    """Return numbers as prose, e.g. "0.1, 0.5 and 10,000"."""
+    names = [f'{value:,g}' for value in values]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def cli_default(dest):
@@ -409,6 +417,9 @@ myst_substitutions = {'mmd_min_accuracy_gap': f'{MMD_CODE_MIN_ACCURACY_GAP * 100
                       'oslo_kernel_size': f'{OSLO_KERNEL_SIZE}',
                       'oslo_step_factor': f'{OSLO_STEP_FACTOR:g}',
                       'yoqo_offline_scale': f'{YOQO_CODE_OFFLINE_SCALE:g}',
+                      'yoqo_alpha_grid': listed_values(YOQO_KNOB_GRID['online'][1]),
+                      'yoqo_gamma_grid': listed_values(YOQO_KNOB_GRID['offline'][1]),
+                      'yoqo_grid_size': f"{len(YOQO_KNOB_GRID['online'][1])}",
                       'yoqo_alpha': f"{cli_default('attacker_yoqo_alpha'):g}",
                       'yoqo_gamma': f"{cli_default('attacker_yoqo_gamma'):g}",
                       'defender_data_share': f"{cli_default('defender_data_split_perc'):.0%}",
@@ -605,6 +616,8 @@ RESULT_METRICS = {
         'lowest_fpr': ('Lowest false-positive rate at which the attack flags any sample: that of the samples with the '
                        'highest score or, for OSLO, of its run that flags the fewest non-members. Unset when no run '
                        'flags a sample.'),
+        'tpr_at_lowest_fpr': ('Highest true-positive rate at `lowest_fpr`: the members the attack finds at its '
+                              'strictest. Unset with `lowest_fpr`.'),
         'tpr_at_fpr_0.001': ('Highest true-positive rate at a false-positive rate of at most 0.1%, on the ROC curve; '
                              'unset when `lowest_fpr` is above 0.1%.'),
         'tpr_at_fpr_0.001_low': 'Lower end of its 90% range; unset with the TPR.',
@@ -625,7 +638,8 @@ RESULT_METRICS = {
         'membership_advantage': 'Highest TPR - FPR over all thresholds of the ROC curve.',
         'tpr': 'The ROC curve: its true-positive rates.',
         'fpr': 'Its false-positive rates.',
-        'roc': 'Its score thresholds; for OSLO, the τ of each point, null at (0, 0) and (1, 1).',
+        'roc': ('Its score thresholds; for OSLO and YOQO, the τ, α or γ of each point, null at (0, 0) and '
+                '(1, 1).'),
     },
     'The decisions': {
         'attack_accuracy': 'Share of the auditing samples whose membership the decisions get right.',
@@ -645,8 +659,8 @@ RESULT_METRICS = {
         'recovered_member_count': 'The true positives, by another name.',
         'decision_source': ('The rule the decisions come from: `attack`, `calibrated` or `oracle`; `calibrated` when '
                             'the attack rule falls back to it.'),
-        'decision_threshold': ('The rule\'s threshold, on the scores (OSLO\'s: its tau); unset for the attack\'s own '
-                               'decisions.'),
+        'decision_threshold': ('The rule\'s threshold, on the scores (OSLO\'s: its τ; YOQO\'s: its α or γ); '
+                               'unset for the attack\'s own decisions.'),
         'calibration_fpr': 'The false-positive rate allowed on the calibration samples, with the calibrated rule.',
     },
     'The auditing samples': {
@@ -703,8 +717,8 @@ RESULT_METRICS = {
                                        '(Transfer, DH) or to learn from its scores (Quantile); sent again '
                                        'in every run.'),
         'target_model_queries_curve': ('Samples sent to it while scoring the auditing samples only to draw the ROC: '
-                                       'OSLO\'s queries at the τ its decision rules do not use; 0 for the other '
-                                       'attacks.'),
+                                       'OSLO\'s and YOQO\'s queries at the τ, α or γ their decision rules do not '
+                                       'use; 0 for the other attacks.'),
         'target_model_queries_mean_per_audit_sample': '`target_model_queries_total` per auditing sample.',
         'audit_samples_per_evaluation_second': 'Auditing samples per second of `attack_evaluation_seconds`.',
         'configured_max_queries_per_sample': ('The attack\'s query budget per sample, for the attacks that have '

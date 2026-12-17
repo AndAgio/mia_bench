@@ -118,14 +118,14 @@ high on average, 0.18 for a true 0.14. Resampling cannot draw non-members that s
 `lowest_fpr` is the lowest false-positive rate at which the attack flags any sample: that of the samples with the
 highest score. With graded scores, one sample has the highest score, so this rate is 0 or that of one non-member,
 unless several samples tie at the top.
-An attack whose scores are 0 or 1, such as [YOQO](../attacks/yoqo.md), flags either the samples it calls members or
-all of them, so its lowest false-positive rate is that of its decisions, often far above 1%. OSLO's is that of its
-run at the τ that flags the fewest non-members: in the test above, every τ called at least 2 of the 1,000
-non-members members.
+An attack whose scores are 0 or 1 flags either the samples it calls members or all of them, so its lowest
+false-positive rate is that of its decisions. OSLO's and [YOQO](../attacks/yoqo.md)'s is that of their run that flags
+the fewest non-members: in the test above, 3 of the 1,000 non-members for OSLO; for YOQO, often far above 1%.
 
 A TPR at a lower false-positive rate is unset (null in `results.json`), and so is its range, rather than 0: the
-attack cannot be set to flag fewer non-members. `summarize_results.py` prints it as "unreachable", and `--aggregate`
-averages each TPR over the runs that reach it.
+attack cannot be set to flag fewer non-members. `tpr_at_lowest_fpr` says what it finds at its strictest instead: in
+the test above, OSLO found 10.4% of the members at a `lowest_fpr` of 0.3%. `summarize_results.py` prints an unset TPR
+as "unreachable", with these two, and `--aggregate` averages each TPR over the runs that reach it.
 
 The ROC curve still joins (0, 0) to the attack's first point with a straight line, and the AUC counts the area under
 it. A point on that line is reached by flagging each sample of the first point at random, with some probability,

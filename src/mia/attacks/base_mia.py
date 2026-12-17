@@ -80,7 +80,7 @@ def lowest_fpr(labels: np.ndarray, scores: np.ndarray,
 
 def tpr_at_fpr(fpr: np.ndarray, tpr: np.ndarray, level: float, lowest: Optional[float]) -> Optional[float]:
     """Return the highest true-positive rate on the ROC at a false-positive rate of at most the level, or None when
-    the attack's lowest false-positive rate is above the level, as for YOQO's single decision (lowest_fpr)."""
+    the attack's lowest false-positive rate is above the level, as for YOQO's decisions (lowest_fpr)."""
     if lowest is not None and lowest > level * (1 + 1e-9):
         return None
     return float(np.max(tpr[fpr <= level])) if np.any(fpr <= level) else 0.0
@@ -206,7 +206,8 @@ class BaseMIA(Loggable):
         self.audit_scores = None
         self.calibration_scores = None
         # Target queries sent while scoring the auditing samples only to draw the attack's ROC, not to decide: OSLO's
-        # queries at the tau its decision rules do not use. run.py counts them apart from the decisions' queries.
+        # and YOQO's queries at the tau, alpha or gamma their decision rules do not use. run.py counts them apart from
+        # the decisions' queries.
         self.curve_queries = 0
         self.results_manager = ResultManager()
 
@@ -350,6 +351,8 @@ class BaseMIA(Loggable):
         specificity = safe_div(tn, tn + fp)
         f1 = safe_div(2 * precision * recall, precision + recall)
         tpr_at = {str(level): tpr_at_fpr(fpr, tpr, level, lowest) for level in FPR_LEVELS}
+        # What the attack finds at its strictest, where the TPRs at lower FPRs are unset.
+        tpr_at_lowest = None if lowest is None else tpr_at_fpr(fpr, tpr, lowest * (1 + 1e-9), None)
         n_non_members = int((audit_labels == 0).sum())
         reliable = {str(level): reliable_tpr(n_non_members, level) for level in FPR_LEVELS}
         ranges = metric_ranges(audit_labels, scores, decisions, operating_points)
@@ -451,6 +454,7 @@ class BaseMIA(Loggable):
                 'specificity_high': ranges['specificity_high'],
                 'membership_advantage': float(np.max(tpr - fpr)),
                 'lowest_fpr': lowest,
+                'tpr_at_lowest_fpr': tpr_at_lowest,
                 'tpr_at_fpr_0.001': tpr_at['0.001'],
                 'tpr_at_fpr_0.001_low': ranges['tpr_at_fpr_0.001_low'],
                 'tpr_at_fpr_0.001_high': ranges['tpr_at_fpr_0.001_high'],
